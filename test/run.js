@@ -1432,7 +1432,7 @@ testAsync('reader (extension): after X, back on the article -> waits for the pus
   assert.strictEqual(fetched.length, 2);
   assert.ok(/M\.1\.A\.1\.html\?_=\d+$/.test(fetched[0]), fetched[0]);
 });
-testAsync('reader (extension): after X, www.ptt.cc still without the push (it lags minutes on a busy night): the new pushes read on the hidden BBS connection, shown at once', async function() {
+testAsync('reader (extension, web version): after X, www.ptt.cc still without the push (it lags minutes on a busy night): the new pushes read at the end of the article on the user\'s own terminal, shown at once', async function() {
   var h = { board: 'Test', author: 'a', title: 't', key: 'Test|a|t' };
   var r = Object.create(PttReader.prototype);
   var shown = [], fetched = 0, tails = 0;
@@ -1449,7 +1449,9 @@ testAsync('reader (extension): after X, www.ptt.cc still without the push (it la
   var web = bbs.pushes();
   r.fetchArticle = function() { fetched++; return Promise.resolve({ url: 'u', body: null, pushes: web.map(function(p) { return Object.assign({}, p); }) }); };
   bbs.add('me', '我推的');
-  r.bgPtt = function() { return { tailArticle: function(u, since, enough) { tails++; assert.ok(!/\?/.test(u), u); return bbs.tail(since, enough); } }; };
+  // the user's terminal is on the article (PTT shows it again after the push): read there
+  r.termTail = function(enough) { tails++; return bbs.tail(null, enough); };
+  r.bgPtt = function() { throw new Error('not the hidden connection while the terminal is on it'); };
   r.currentKey = h.key;
   r.article = { url: 'https://www.ptt.cc/bbs/Test/M.1.A.1.html', pushes: web };
   var poll = PttReader.RETRY_WAITS;

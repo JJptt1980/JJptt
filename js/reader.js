@@ -226,18 +226,32 @@ PttReader.prototype.waitForPush = function(h, key) {
 };
 
 // The article (from www.ptt.cc) with the pushes it does not have yet, read
-// at the end of the article on the hidden BBS connection (extension, a
-// PTT account saved in 設定: bgPtt) and lined up by the pushes it has
-// (JJMobile.liveAnchor, as the app's live pushes). Resolves null when it
-// can't (no saved account, the web version, nothing new, not lined up).
+// at the end of the article on the BBS and lined up by the pushes it has
+// (JJMobile.liveAnchor, as the app's live pushes). Right after a push the
+// user's own terminal is on that article (PTT shows it again with the push):
+// it is read there (End, Page Up as needed; extension and web version);
+// else on the hidden connection (extension, a PTT account saved in 設定:
+// bgPtt). Resolves null when it can't (nothing new, not lined up...).
 PttReader.prototype.pushesFromBbs = function(url, article) {
-  var bg = null;
-  try { bg = this.bgPtt(); } catch (e) {}
-  if (!bg || !bg.tailArticle || typeof JJMobile === 'undefined' || !JJMobile.liveAnchor) return Promise.resolve(null);
+  if (typeof JJMobile === 'undefined' || !JJMobile.liveAnchor || typeof JJPtt === 'undefined') return Promise.resolve(null);
   var pushes = article.pushes || [];
-  return bg.tailArticle(PttReader.articleUrl(url), null, function(lines, first) {
-    return JJMobile.liveAnchor(lines, first, pushes) !== null;
-  }).then(function(r) {
+  var enough = function(lines, first) { return JJMobile.liveAnchor(lines, first, pushes) !== null; };
+  var read = null;
+  var app = this.app;
+  // (waitForPush asks only while the terminal is still on the article)
+  var here = !(lib.isApp && lib.isApp()) && !!app.conn && !!app.buf && app.buf.pageState == 3;
+  try {
+    if (here) {
+      read = this.termTail(enough);
+    } else {
+      var bg = this.bgPtt();
+      if (bg && bg.tailArticle) read = bg.tailArticle(PttReader.articleUrl(url), null, enough);
+    }
+  } catch (e) {
+    read = null;
+  }
+  if (!read) return Promise.resolve(null);
+  return read.then(function(r) {
     var at = JJMobile.liveAnchor(r.lines, r.first, pushes);
     var fresh = at === null ? null : JJMobile.livePushes(r.lines, at, r.total);
     if (!fresh || !fresh.length) return null;
@@ -247,6 +261,11 @@ PttReader.prototype.pushesFromBbs = function(url, article) {
     console.log('JJptt 推文後從 BBS 讀', err && err.message);
     return null;
   });
+};
+
+// The end of the article on the user's own terminal (see pushesFromBbs).
+PttReader.prototype.termTail = function(enough) {
+  return new JJPtt(this.app).readEnd(null, enough);
 };
 
 // ---- fetching ------------------------------------------------------------

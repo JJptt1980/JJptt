@@ -1588,11 +1588,53 @@ JJPtt.TAIL_PAGES = 12;
 JJPtt.prototype.tailArticle = function(url, since, enough) {
   var self = this;
   var board = JJPtt.boardFromUrl(url);
-  var lines = {}, first = Infinity, total = 0, pages = 0;
-  var status = function() {
-    var buf = self.app.buf;
-    return buf.getRowText((buf.rows || 24) - 1, 0, buf.cols).parseStatusRow();
+  var status = function() { return self.articleStatus(); };
+  var job = function() {
+    return self.ensureIn().then(function() {
+      // in it already: PTT opens it again after a push
+      if (status() && self.hereUrl === url) return;
+      var out = Promise.resolve();
+      if (status()) {  // in another one
+        var prev0 = self.screen();
+        self.send('q');
+        out = self.settle(prev0, 1500);
+      }
+      return out.then(function() {
+        return self.hereUrl === url && self.inList(board) ? null : self.toArticle(url);
+      }).then(function() {
+        var before = self.screen();
+        self.send('\r');
+        return self.wait({ article: /瀏覽 第/, gone: /本文已被刪除|找不到/ }, 8000, before, '打開文章');
+      }).then(function(k) {
+        if (k === 'gone') throw new Error('這篇文章已經被刪除了');
+      });
+    }).then(function() {
+      return self.readEnd(since, enough);
+    }).then(function(r) {
+      var prev = self.screen();
+      self.send('q');
+      return self.settle(prev, 1500).then(function() {
+        self.hereUrl = url;  // the list's cursor on it: the next look opens it at once
+        return r;
+      });
+    });
   };
+  job.keepsPlace = true;
+  return this.run(job, true);
+};
+
+// The status line of the article on screen (瀏覽 第 … 目前顯示: 第 a~b 行), or null.
+JJPtt.prototype.articleStatus = function() {
+  var buf = this.app.buf;
+  return buf.getRowText((buf.rows || 24) - 1, 0, buf.cols).parseStatusRow();
+};
+
+// The article open on screen: End, then Page Up until line since + 1 (or
+// enough(lines, first, total) says so); see tailArticle.
+JJPtt.prototype.readEnd = function(since, enough) {
+  var self = this;
+  var lines = {}, first = Infinity, total = 0, pages = 0;
+  var status = function() { return self.articleStatus(); };
   var grab = function() {
     var buf = self.app.buf, st = status();
     if (!st) throw new Error('PTT 沒有打開這篇文章');
@@ -1614,44 +1656,19 @@ JJPtt.prototype.tailArticle = function(url, since, enough) {
       return self.quiet(100, 1500);
     }).then(back);
   };
-  var job = function() {
-    return self.ensureIn().then(function() {
-      // in it already: PTT opens it again after a push
-      if (status() && self.hereUrl === url) return;
-      var out = Promise.resolve();
-      if (status()) {  // in another one
-        var prev0 = self.screen();
-        self.send('q');
-        out = self.settle(prev0, 1500);
-      }
-      return out.then(function() {
-        return self.hereUrl === url && self.inList(board) ? null : self.toArticle(url);
-      }).then(function() {
-        var before = self.screen();
-        self.send('\r');
-        return self.wait({ article: /瀏覽 第/, gone: /本文已被刪除|找不到/ }, 8000, before, '打開文章');
-      }).then(function(k) {
-        if (k === 'gone') throw new Error('這篇文章已經被刪除了');
-      });
-    }).then(function() {
-      var st = status();
-      if (st && st.pagePercent >= 100) return;
-      var prev = self.screen();
-      self.send('\x1b[4~');  // End: the last page
-      return self.wait({ end: { test: function() { var s2 = status(); return !!s2 && s2.pagePercent >= 100; } } }, 6000, prev, '到最後一頁');
-    }).then(function() {
-      return self.quiet(150, 2000).then(function() { return self.steady(300); });
-    }).then(back).then(function() {
-      var prev = self.screen();
-      self.send('q');
-      return self.settle(prev, 1500);
-    }).then(function() {
-      self.hereUrl = url;  // the list's cursor on it: the next look opens it at once
-      return { lines: lines, first: first, total: total };
-    });
-  };
-  job.keepsPlace = true;
-  return this.run(job, true);
+  var st0 = status();
+  var end = Promise.resolve();
+  if (!st0) return Promise.reject(new Error('PTT 沒有打開這篇文章'));
+  if (st0.pagePercent < 100) {
+    var prev = this.screen();
+    this.send('\x1b[4~');  // End: the last page
+    end = this.wait({ end: { test: function() { var s2 = status(); return !!s2 && s2.pagePercent >= 100; } } }, 6000, prev, '到最後一頁');
+  }
+  return end.then(function() {
+    return self.quiet(150, 2000).then(function() { return self.steady(300); });
+  }).then(back).then(function() {
+    return { lines: lines, first: first, total: total };
+  });
 };
 
 // An article (its www.ptt.cc address, or jjterm:art/...) read on the BBS.
