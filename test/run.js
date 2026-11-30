@@ -3245,6 +3245,19 @@ test('board list from the BBS: 推文數 put right on the rows www.ptt.cc gave (
   assert.ok(!JJMobile.sameListRow({ author: 'bob', title: '[問卦]' }, e('[問卦] 很長', 'bob')), 'a short cut title is not enough');
 });
 
+test('live pushes on a big article: 真.事實查核 done again at most every 10 s (it takes a while over thousands), small ones every time', function() {
+  var m = Object.create(JJMobile.prototype), runs = 0;
+  m.app = { factCheck: { analyze: function() { runs++; return { tags: [], report: [] }; } } };
+  var screen = { live: {} }, big = { pushes: new Array(1500) }, small = { pushes: new Array(50) };
+  m.liveFact(screen, big); m.liveFact(screen, big); m.liveFact(screen, big);
+  assert.strictEqual(runs, 1);
+  screen.live.factAt -= 11000;
+  m.liveFact(screen, big);
+  assert.strictEqual(runs, 2);
+  m.liveFact(screen, small); m.liveFact(screen, small);
+  assert.strictEqual(runs, 4);
+});
+
 testAsync('live pushes, election night: 50 pushes a second for a minute, looked at every 3 s -- none missed, none twice, in order', async function() {
   var bbs = new FakeBbsArticle(300);
   var t = liveScreen(bbs, bbs.pushes().slice(0, 280));  // www.ptt.cc 20 behind already

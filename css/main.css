@@ -2094,6 +2094,8 @@ body.jj-mobile { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   pointer-events: none; text-align: center; }
 .jjm .jjm-linkbar-busy { background: var(--watch); }
 .jjm .jjm-live-dot { margin-left: 8px; color: var(--accent); font-weight: 700; letter-spacing: 0; }
+/* thousands of pushes: rows out of view are not laid out or painted */
+.jjm .jjm-pushes > .jjm-push, .jjm .jjm-pushes > .jjm-run { content-visibility: auto; contain-intrinsic-size: auto 56px; }
 .jjm .jjm-nrec-live, .jjm .jjm-row-live { animation: jjm-live-in 1.6s ease-out; }
 @keyframes jjm-live-in { from { background: rgba(100, 160, 255, .18); } to { background: transparent; } }
 .jjm .jjm-push-live { animation: jjm-live-in 1.6s ease-out; }
