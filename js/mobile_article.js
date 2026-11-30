@@ -493,6 +493,10 @@ JJMobile.prototype.toComposer = function(screen) {
 // background (no re-drawing, the reading place stays) until the web page
 // has it too; only then is it drawn again, the push highlighted.
 JJMobile.PENDING_WAITS = [2000, 3000, 5000, 8000, 10000, 15000, 20000, 30000];  // ~1.5 minutes
+// The wait before looking again: longer each time (PttReader.retryDelay).
+JJMobile.retryDelay = function(tries) {
+  return PttReader.retryDelay(tries, JJMobile.PENDING_WAITS);
+};
 
 // Is the push (id + start of the text) among the article's last pushes?
 JJMobile.hasPush = function(article, mine) {
@@ -628,17 +632,18 @@ JJMobile.prototype.reloadAfterArticle = function(screen, mine) {
     if (self.stack[self.stack.length - 1] === screen) self.redrawList(screen);
     else screen.redrawOnShow = true;
   };
+  var tries = 0;
+  var again = function() {
+    if (Date.now() > until) return draw(false);
+    setTimeout(read, JJMobile.retryDelay(tries++));
+  };
   var read = function() {
     if (!alive()) return;
     self.listDoc(url, true).then(function(doc) {
       var page = JJMobile.parseIndex(doc, true);
       if (page.entries.some(function(e) { return JJMobile.isMyArticle(e, mine); })) return draw(true);
-      if (Date.now() > until) return draw(false);
-      setTimeout(read, 1000);
-    }, function() {
-      if (Date.now() > until) return draw(false);
-      setTimeout(read, 1500);
-    });
+      again();
+    }, again);
   };
   read();
 };
@@ -715,7 +720,7 @@ JJMobile.prototype.reloadAfterPost = function(screen, mine) {
       if (chip) chip.textContent = '網頁版還沒出現';
       return;
     }
-    setTimeout(round, JJMobile.PENDING_WAITS[tries++]);
+    setTimeout(round, JJMobile.retryDelay(tries++));
   };
   next();
 };

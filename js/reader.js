@@ -159,6 +159,16 @@ PttReader.prototype.onTerminalUpdate = function() {
 
 PttReader.PUSH_WAIT_MS = 30000;
 PttReader.PUSH_POLL_MS = 2000;
+PttReader.RETRY_WAITS = [2000, 3000, 5000, 8000, 10000, 15000, 20000, 30000];
+// The wait before looking at www.ptt.cc again for something it does not
+// have yet: longer each time, a little at random, and never while it said
+// busy (webBusyFor) -- it was every second or two, which on election
+// night only got us blocked.
+PttReader.retryDelay = function(tries, waits) {
+  var w = waits || PttReader.RETRY_WAITS;
+  var ms = w[Math.min(tries || 0, w.length - 1)] * (0.85 + Math.random() * 0.3);
+  return Math.round(Math.max(ms, PttReader.webBusyFor ? PttReader.webBusyFor() : 0));
+};
 
 // Fetches the article (past caches) until it has more pushes than before,
 // then shows it if the terminal is still on it.
@@ -197,15 +207,16 @@ PttReader.prototype.waitForPush = function(h, key) {
     self.fetchArticle(url + (url.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now()).then(function(article) {
       last = article;
       if (article.pushes.length > pf.count) return done(article);
-      setTimeout(round, PttReader.PUSH_POLL_MS);
+      setTimeout(round, PttReader.retryDelay(tries++));
     }, function(err) {
       // www.ptt.cc down: the terminal already has the push
       if (self.canReadTerminal(err)) {
         return self.terminalArticle(url, key, h).then(function() { self.pushFrom = null; }, function() { done(null); });
       }
-      setTimeout(round, PttReader.PUSH_POLL_MS);
+      setTimeout(round, PttReader.retryDelay(tries++));
     });
   };
+  var tries = 0;
   round();
 };
 
@@ -279,8 +290,9 @@ PttReader.prototype.ensureOver18 = function() {
 PttReader.prototype.fetchDoc = function(url, opts) {
   var self = this;
   if (typeof JJPtt !== 'undefined' && JJPtt.isTermUrl(url)) return this.termDoc(url, null, opts);
+  var bg = !!(opts && opts.bg);
   var web = function() {
-    return self.webDocTimed(url).catch(function(err) {
+    return self.webDocTimed(url, bg).catch(function(err) {
       // www.ptt.cc down (HTTP 5xx, no answer): the app reads it on the BBS
       if (PttReader.webDown(err)) PttReader.markWebDown(url);
       if (!PttReader.webDown(err) || !self.termSource()) throw err;
@@ -307,19 +319,87 @@ PttReader.prototype.fetchDoc = function(url, opts) {
 PttReader.WEB_TIMEOUT_MS = 10000;
 // Other kinds of pages failing a moment ago (app): this one is given less.
 PttReader.WEB_TIMEOUT_SHORT_MS = 800;
-PttReader.prototype.webDocTimed = function(url) {
+PttReader.prototype.webDocTimed = function(url, bg) {
   var self = this;
-  var ms = PttReader.WEB_TIMEOUT_MS;
-  if (lib.isApp() && PttReader.webRecentlyDown()) ms = PttReader.WEB_TIMEOUT_SHORT_MS;
-  return new Promise(function(resolve, reject) {
-    var timer = setTimeout(function() {
-      var e = new Error('PTT 網頁版沒有回應');
-      e.webTimeout = true;
-      reject(e);
-    }, ms);
-    self.webDoc(url).then(function(d) { clearTimeout(timer); resolve(d); },
-                          function(e) { clearTimeout(timer); reject(e); });
+  return PttReader.webSlot(bg).then(function(release) {
+    var ms = PttReader.WEB_TIMEOUT_MS;
+    if (lib.isApp() && PttReader.webRecentlyDown()) ms = PttReader.WEB_TIMEOUT_SHORT_MS;
+    return new Promise(function(resolve, reject) {
+      var timer = setTimeout(function() {
+        var e = new Error('PTT 網頁版沒有回應');
+        e.webTimeout = true;
+        release();
+        PttReader.webFailed(e);
+        reject(e);
+      }, ms);
+      self.webDoc(url).then(function(d) {
+        clearTimeout(timer); release(); PttReader.webOk(); resolve(d);
+      }, function(e) {
+        clearTimeout(timer); release(); PttReader.webFailed(e); reject(e);
+      });
+    });
   });
+};
+
+// Asking www.ptt.cc gently (it is slow or blocks when everyone is on it,
+// as on election night): at most WEB_MAX pages at a time, what the user
+// opened before what is read ahead (bg); and after it says busy (429, 5xx,
+// no answer) nothing more is asked of it for a while -- 2 s, 4 s, 8 s...
+// up to a minute (or its Retry-After), a little at random so a few phones
+// don't all come back at once. One page answering ends it.
+PttReader.WEB_MAX = 3;
+PttReader.BACKOFF_MS = 1000;
+PttReader.BACKOFF_MAX_MS = 60 * 1000;
+PttReader.gate = { busyUntil: 0, level: 0, inFlight: 0, fg: [], bg: [], timer: null };
+PttReader.resetGate = function() {
+  var g = PttReader.gate;
+  if (g.timer) clearTimeout(g.timer);
+  PttReader.gate = { busyUntil: 0, level: 0, inFlight: 0, fg: [], bg: [], timer: null };
+};
+PttReader.webSlot = function(bg) {
+  return new Promise(function(resolve) {
+    PttReader.gate[bg ? 'bg' : 'fg'].push(resolve);
+    PttReader.pumpGate();
+  });
+};
+PttReader.pumpGate = function() {
+  var g = PttReader.gate;
+  if (g.timer) { clearTimeout(g.timer); g.timer = null; }
+  while (g.inFlight < PttReader.WEB_MAX && (g.fg.length || g.bg.length)) {
+    var wait = g.busyUntil - Date.now();
+    if (wait > 0) { g.timer = setTimeout(PttReader.pumpGate, wait); return; }
+    var next = (g.fg.length ? g.fg : g.bg).shift();
+    g.inFlight++;
+    next(PttReader.slotRelease(g));
+  }
+};
+PttReader.slotRelease = function(g) {
+  var done = false;
+  return function() {
+    if (done) return;
+    done = true;
+    if (PttReader.gate === g) { g.inFlight--; PttReader.pumpGate(); }
+  };
+};
+// Busy, not the page missing (404) or the over18 question.
+PttReader.webBusy = function(err) {
+  return PttReader.webDown(err);
+};
+PttReader.webFailed = function(err) {
+  if (!PttReader.webBusy(err)) return;
+  var g = PttReader.gate;
+  g.level = Math.min(g.level + 1, 7);
+  var ms = Math.min(PttReader.BACKOFF_MAX_MS, PttReader.BACKOFF_MS * Math.pow(2, g.level));
+  if (err.retryAfter > 0) ms = Math.min(PttReader.BACKOFF_MAX_MS * 5, err.retryAfter * 1000);
+  ms = Math.round(ms * (0.85 + Math.random() * 0.3));
+  g.busyUntil = Math.max(g.busyUntil, Date.now() + ms);
+};
+PttReader.webOk = function() {
+  PttReader.gate.level = 0;
+};
+// How long www.ptt.cc is left alone still (0: not busy).
+PttReader.webBusyFor = function() {
+  return Math.max(0, PttReader.gate.busyUntil - Date.now());
 };
 
 // While the BBS stands in, one look at the web site a minute: answering
@@ -329,7 +409,7 @@ PttReader.probeAt = 0;
 PttReader.prototype.probeWeb = function(url) {
   if (Date.now() - PttReader.probeAt < PttReader.PROBE_MS) return;
   PttReader.probeAt = Date.now();
-  this.webDocTimed(url).then(function() {
+  this.webDocTimed(url, true).then(function() {
     PttReader.markWebUp(url);
   }, function(err) {
     if (PttReader.webDown(err)) PttReader.markWebDown(url);
@@ -338,7 +418,9 @@ PttReader.prototype.probeWeb = function(url) {
 
 // The web site is failing, not the page missing or the over18 question.
 PttReader.webDown = function(err) {
-  var down = !!err && (err.webStatus >= 500 || err instanceof TypeError || !!err.webTimeout);
+  // 429: too many asking (election night) -- as good as down for us
+  var down = !!err && (err.webStatus >= 500 || err.webStatus === 429 || err.webStatus === 408 ||
+                       err instanceof TypeError || !!err.webTimeout);
   if (down && err.webStatus) PttReader.webDownStatus = err.webStatus;
   return down;
 };
@@ -484,8 +566,10 @@ PttReader.prototype.webDoc = function(url) {
     if (/\/ask\/over18/.test(res.url)) throw new Error(i18n('reader_err_over18'));
     if (res.status === 404) throw new Error(i18n('reader_err_notOnWeb'));
     if (!res.ok) {
-      var err = new Error('HTTP ' + res.status);
+      var err = new Error(res.status === 429 ? 'PTT 網頁版現在太多人，請稍候' : 'HTTP ' + res.status);
       err.webStatus = res.status;
+      var ra = res.headers && res.headers.get ? parseInt(res.headers.get('Retry-After'), 10) : 0;
+      if (ra > 0) err.retryAfter = ra;
       throw err;
     }
     return res.text();

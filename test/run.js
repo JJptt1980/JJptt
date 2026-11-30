@@ -21,6 +21,9 @@ global.lib = { safeGetItem: function(k) { return global.lib.store[k] || null; },
   vm.runInThisContext(fs.readFileSync(path.join(root, f), 'utf8'), { filename: f });
 });
 
+// www.ptt.cc's busy wait (PttReader.webFailed) off, except where tested
+PttReader.BACKOFF_MS = 0;
+
 var failed = 0, passed = 0;
 function test(name, fn) {
   try { fn(); passed++; console.log('  ok  ' + name); }
@@ -694,7 +697,8 @@ test('app 發表文章 / 回文: shown on the list at once (剛送出), the boar
     assert.ok(r.fresh.every(Boolean), 'never from the cache');
     var r2 = run(Infinity);
     assert.strictEqual(r2.draws, 1, 'never there: drawn after POST_WAIT_MS anyway');
-    assert.ok(r2.reads >= JJMobile.POST_WAIT_MS / 1400 && r2.reads <= JJMobile.POST_WAIT_MS / 1400 + 2, String(r2.reads));
+    // looked at again less and less often (2 s, 3 s, 5 s ... 30 s), not every second
+    assert.ok(r2.reads >= 5 && r2.reads <= 12, String(r2.reads));
     assert.ok(/reloadAfterArticle\(/.test(fs.readFileSync(path.join(root, 'js/mobile_article.js'), 'utf8')), 'not used after 發表文章');
   } finally {
     JJMobile.parseIndex = parse;
@@ -1411,8 +1415,8 @@ testAsync('reader (extension): after X, back on the article -> waits for the pus
   };
   r.currentKey = h.key;
   r.article = { url: 'https://www.ptt.cc/bbs/Test/M.1.A.1.html', pushes: [1, 2] };
-  var poll = PttReader.PUSH_POLL_MS;
-  PttReader.PUSH_POLL_MS = 5;
+  var poll = PttReader.RETRY_WAITS;
+  PttReader.RETRY_WAITS = [5];
   try {
     r.closeAndSend('X');
     r.app.buf.pageState = 0; r.onTerminalUpdate();  // the push prompt
@@ -1420,7 +1424,7 @@ testAsync('reader (extension): after X, back on the article -> waits for the pus
     r.onTerminalUpdate();                           // more redraws: one wait
     await new Promise(function(res) { setTimeout(res, 60); });
   } finally {
-    PttReader.PUSH_POLL_MS = poll;
+    PttReader.RETRY_WAITS = poll;
   }
   assert.deepStrictEqual(sent, ['X']);
   assert.strictEqual(opened, 0);
@@ -3118,6 +3122,87 @@ testAsync('www.ptt.cc down a moment ago: straight to the BBS, a look at the web 
   }
 });
 
+testAsync('www.ptt.cc busy (429 / 5xx / no answer): left alone 2 s, 4 s, 8 s ... up to a minute, at most 3 pages at a time, what the user opened first', async function() {
+  var realNow = Date.now, clock = 100000, realTimeout = global.setTimeout, timers = [];
+  Date.now = function() { return clock; };
+  PttReader.resetGate();
+  PttReader.BACKOFF_MS = 1000;
+  try {
+    assert.ok(PttReader.webDown({ webStatus: 429 }), '429 counts as down (the app goes to the BBS)');
+    assert.ok(!PttReader.webDown({ webStatus: 404 }));
+    var waits = [];
+    for (var i = 0; i < 9; ++i) {
+      PttReader.webFailed({ webStatus: 429 });
+      waits.push(PttReader.webBusyFor());
+      PttReader.gate.busyUntil = 0;
+    }
+    assert.ok(waits[0] >= 1700 && waits[0] <= 2300, String(waits));
+    assert.ok(waits[1] >= 3400 && waits[1] <= 4600, String(waits));
+    assert.ok(waits[2] >= 6800 && waits[2] <= 9200, String(waits));
+    assert.ok(waits[8] <= 69000 && waits[8] >= 51000, 'a minute at most: ' + waits);
+    PttReader.webOk();
+    PttReader.webFailed({ webStatus: 503, retryAfter: 30 });
+    assert.ok(PttReader.webBusyFor() >= 25500 && PttReader.webBusyFor() <= 34500, 'Retry-After kept');
+    PttReader.webOk();
+    PttReader.webFailed({ webStatus: 404 });
+    PttReader.webFailed(new Error('over18'));
+    assert.strictEqual(PttReader.gate.level, 0, 'a missing page is not busy');
+    // the gate: nothing goes out while busy; then 3 at a time, foreground first
+    PttReader.resetGate();
+    global.setTimeout = function(fn, ms) { timers.push([fn, ms]); return timers.length; };
+    PttReader.webFailed({ webStatus: 429 });
+    var got = [];
+    var ask = function(name, bg) { PttReader.webSlot(bg).then(function(rel) { got.push([name, rel]); }); };
+    ask('bg1', true); ask('bg2', true); ask('fg1'); ask('bg3', true); ask('fg2');
+    await Promise.resolve(); await Promise.resolve();
+    assert.strictEqual(got.length, 0, 'none while busy');
+    assert.ok(timers.length && timers[timers.length - 1][1] > 1000);
+    clock += 3000;
+    timers.pop()[0]();
+    await Promise.resolve(); await Promise.resolve();
+    assert.deepStrictEqual(got.map(function(g) { return g[0]; }), ['fg1', 'fg2', 'bg1'], 'what was opened first, 3 at most');
+    got[0][1](); got[0][1]();  // released twice: counted once
+    await Promise.resolve(); await Promise.resolve();
+    assert.deepStrictEqual(got.map(function(g) { return g[0]; }), ['fg1', 'fg2', 'bg1', 'bg2']);
+    assert.strictEqual(PttReader.gate.inFlight, 3);
+  } finally {
+    Date.now = realNow;
+    global.setTimeout = realTimeout;
+    PttReader.resetGate();
+    PttReader.BACKOFF_MS = 0;
+  }
+});
+
+testAsync('www.ptt.cc says 429 to the reader: the error says so, Retry-After read, the next pages wait (no hammering)', async function() {
+  var realFetch = global.fetch, DP = global.DOMParser, isApp = lib.isApp;
+  PttReader.resetGate();
+  try {
+    lib.isApp = function() { return false; };
+    PttReader.BACKOFF_MS = 1000;
+    var r = new PttReader({ mobile: null });
+    r.ensureOver18 = function() { return Promise.resolve(); };
+    var asked = 0;
+    global.fetch = function() {
+      asked++;
+      return Promise.resolve({ url: 'x', status: 429, ok: false, headers: { get: function(h) { return h === 'Retry-After' ? '5' : null; } } });
+    };
+    await assert.rejects(r.fetchDoc('https://www.ptt.cc/bbs/Test/index.html'), /太多人/);
+    assert.strictEqual(asked, 1);
+    assert.ok(PttReader.webBusyFor() > 4000, 'Retry-After: 5');
+    var second = r.fetchDoc('https://www.ptt.cc/bbs/Test/index.html').catch(function() {});
+    await new Promise(function(res) { setTimeout(res, 30); });
+    assert.strictEqual(asked, 1, 'not asked again while busy');
+    PttReader.gate.busyUntil = 0; PttReader.pumpGate();
+    await second;
+    assert.strictEqual(asked, 2);
+  } finally {
+    global.fetch = realFetch; global.DOMParser = DP; lib.isApp = isApp;
+    PttReader.resetGate();
+    PttReader.BACKOFF_MS = 0;
+    PttReader.webDownAt = 0; PttReader.webDownBy = {};
+  }
+});
+
 testAsync('www.ptt.cc down (HTTP 500) in the app: read on the BBS; 404 and the extension are not', async function() {
   var isApp = lib.isApp;
   var DP = global.DOMParser;
@@ -3269,6 +3354,7 @@ testAsync('www.ptt.cc down (HTTP 500) in the app: read on the BBS; 404 and the e
 
 (async function() {
   for (var i = 0; i < asyncTests.length; ++i) {
+    PttReader.resetGate();
     try { await asyncTests[i][1](); passed++; console.log('  ok  ' + asyncTests[i][0]); }
     catch (e) { failed++; console.log('  FAIL ' + asyncTests[i][0] + '\n       ' + e.message); }
   }
