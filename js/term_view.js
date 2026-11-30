@@ -897,7 +897,16 @@ TermView.prototype = {
     var leftGutter = 0;
     if (this.insightsActive()) {
       if (this.compactLabels()) leftGutter = this.chw * 4;   // always reserved
-      else leftGutter = Math.max(0, Math.min(this.chw * 5, innerBounds.width - mainWidth));
+      else {
+        var spare0 = innerBounds.width - mainWidth;
+        leftGutter = Math.max(0, Math.min(this.chw * 5, spare0));
+        // Fullscreen / wide window: split the spare width evenly (up to 40
+        // columns a side) so the 80 columns sit in the middle of the screen,
+        // not off to one side. Only when half of it still holds the floor
+        // numbers (about 3 columns); narrower windows keep the old layout.
+        if (spare0 >= this.chw * 6)
+          leftGutter = Math.min(Math.floor(spare0 / 2), this.chw * 40);
+      }
     }
     this.leftGutterPx = leftGutter;
     mainWidth += leftGutter;
