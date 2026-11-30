@@ -17,7 +17,7 @@ global.i18n = function(k) { return (locale.zh_TW[k] && locale.zh_TW[k].message) 
 global.$ = function() { return { length: 0 }; };
 global.lib = { safeGetItem: function(k) { return global.lib.store[k] || null; },
                safeSetItem: function(k, v) { global.lib.store[k] = v; }, store: {} };
-['js/string_util.js', 'js/predefined_config.js', 'js/fact_check.js', 'js/reader.js', 'js/mobile_ptt.js', 'js/mobile.js', 'js/mobile_article.js', 'js/mobile_board.js', 'js/mobile_home.js', 'js/pref.js', 'js/spam_guard.js'].forEach(function(f) {
+['js/string_util.js', 'js/predefined_config.js', 'js/fact_check.js', 'js/reader.js', 'js/mobile_ptt.js', 'js/mobile.js', 'js/mobile_article.js', 'js/mobile_live.js', 'js/mobile_board.js', 'js/mobile_home.js', 'js/pref.js', 'js/spam_guard.js'].forEach(function(f) {
   vm.runInThisContext(fs.readFileSync(path.join(root, f), 'utf8'), { filename: f });
 });
 
@@ -3120,6 +3120,163 @@ testAsync('www.ptt.cc down a moment ago: straight to the BBS, a look at the web 
     PttReader.webDownAt = 0; PttReader.webDownBy = {};
     PttReader.probeAt = 0;
   }
+});
+
+// ---- live pushes (js/mobile_live.js, JJPtt.tailArticle) ----------------------
+
+// A BBS article that grows: header and text, then push lines; tail(since,
+// enough) as JJPtt.tailArticle answers (the last page, Page Up as asked).
+function FakeBbsArticle(pushes) {
+  this.lines = ['作者 op (o) 看板 Test', '標題 [問卦] 大選', '時間 Sat Nov 28 20:00:00 2026', '', '內文', '--',
+                '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 1.2.3.4 (臺灣)',
+                '※ 文章網址: https://www.ptt.cc/bbs/Test/M.1.A.2.html'];
+  this.n = 0;
+  this.looks = 0;
+  for (var i = 0; i < (pushes || 0); ++i) this.add();
+}
+FakeBbsArticle.prototype.add = function(id, text) {
+  var n = ++this.n;
+  var tag = n % 7 === 0 ? '噓' : n % 5 === 0 ? '→' : '推';
+  // the same account and words over and over (election night): told apart by line number
+  id = id || (n % 3 ? 'voter' + (n % 4) : 'samesame');
+  text = text || (n % 3 ? '第' + n + '則' : '凍蒜');
+  var mm = String(Math.floor(n / 60) % 60); if (mm.length < 2) mm = '0' + mm;
+  this.lines.push(tag + ' ' + id + ': ' + text + '   11/28 20:' + mm);
+  if (n % 50 === 0) this.lines.push('※ 編輯: op (1.2.3.4 臺灣), 11/28/2026 20:' + mm);
+};
+FakeBbsArticle.prototype.pushes = function() {  // as www.ptt.cc would give them, up to now
+  return this.lines.map(function(l) { return JJPtt.PUSH_LINE.exec(l); }).filter(Boolean).map(function(m) {
+    return { tag: m[1], id: m[2], content: m[3].trim(), ip: m[4] || '', time: m[5] };
+  });
+};
+FakeBbsArticle.prototype.tail = function(since, enough) {
+  this.looks++;
+  return Promise.resolve(this.snap(since, enough));
+};
+FakeBbsArticle.prototype.snap = function(since, enough) {
+  var total = this.lines.length, page = 23, lines = {}, first = Math.max(1, total - page + 1), pages = 0;
+  var self = this;
+  var grab = function() { for (var l = first; l <= Math.min(total, first + page - 1); ++l) lines[l] = self.lines[l - 1]; };
+  grab();
+  while (first > 1 && !(since ? first <= since + 1 : enough && enough(lines, first, total)) && ++pages < JJPtt.TAIL_PAGES) {
+    first = Math.max(1, first - page);
+    grab();
+  }
+  return { lines: lines, first: first, total: total };
+};
+
+function liveScreen(bbs, webPushes) {
+  var screen = { url: 'https://www.ptt.cc/bbs/Test/M.1.A.2.html', article: { pushes: webPushes, body: null }, view: {} };
+  var m = Object.create(JJMobile.prototype);
+  m.app = { pref: { values: { liveTail: true } }, reader: {} };
+  m.ptt = { user: 'tester', tailArticle: function(u, since, enough) { return bbs.tail(since, enough); } };
+  m.stack = [screen];
+  m.articles = {};
+  m.liveLater = function() {};  // ticks driven by the test
+  m.drawn = 0;
+  m.liveDraw = function() { m.drawn++; screen.live.todo = []; };
+  m.reloads = 0;
+  m.liveReload = function(sc) { m.reloads++; sc.article = { pushes: bbs.pushes(), body: null }; };
+  return { m: m, screen: screen };
+}
+
+test('live pushes: the last push from www.ptt.cc found on the BBS (with the two before it), or the 文章網址 line with no pushes yet', function() {
+  var bbs = new FakeBbsArticle(40);
+  var r;
+  r = bbs.snap(null, null);
+  var web = bbs.pushes();
+  var at = JJMobile.liveAnchor(r.lines, r.first, web);
+  assert.strictEqual(at, bbs.lines.length, 'the last line is the last push');
+  // www.ptt.cc 5 pushes behind: the anchor is 5 push lines up
+  at = JJMobile.liveAnchor(r.lines, r.first, web.slice(0, 35));
+  var fresh = JJMobile.livePushes(r.lines, at, r.total);
+  assert.deepStrictEqual(fresh.map(function(p) { return p.content; }), web.slice(35).map(function(p) { return p.content; }));
+  // repeated 凍蒜 by the same account: lined up by the ones before it, not the first look-alike
+  assert.ok(web.slice(0, 35).filter(function(p) { return p.content === '凍蒜'; }).length > 5);
+  // no pushes yet
+  var empty = new FakeBbsArticle(0);
+  r = empty.snap(null, null);
+  assert.strictEqual(JJMobile.liveAnchor(r.lines, r.first, []), 8);
+  // characters the BBS shows otherwise: the loose match (tag, account, time)
+  var odd = web.slice(0, 40).map(function(p) { return Object.assign({}, p); });
+  odd[39].content = odd[39].content + '\u{1F600}';
+  r = bbs.snap(null, null);
+  assert.strictEqual(JJMobile.liveAnchor(r.lines, r.first, odd), bbs.lines.length);
+  // a push line: 推 / 噓 / →, IP or not
+  assert.ok(JJMobile.samePushLine('推 abc: 你好 1.2.3.4 11/28 20:01', { tag: '推', id: 'ABC', content: '你好', time: '11/28 20:01' }));
+  assert.ok(!JJMobile.samePushLine('推 abc: 你好 11/28 20:02', { tag: '推', id: 'abc', content: '你好', time: '11/28 20:01' }));
+});
+
+testAsync('live pushes, election night: 50 pushes a second for a minute, looked at every 3 s -- none missed, none twice, in order', async function() {
+  var bbs = new FakeBbsArticle(300);
+  var t = liveScreen(bbs, bbs.pushes().slice(0, 280));  // www.ptt.cc 20 behind already
+  t.m.liveStart(t.screen);
+  for (var s = 0; s < 20; ++s) {
+    for (var k = 0; k < 150; ++k) bbs.add();
+    await t.m.liveTick(t.screen);
+  }
+  var want = bbs.pushes(), got = t.screen.article.pushes;
+  assert.strictEqual(got.length, want.length, got.length + ' / ' + want.length);
+  for (var i = 0; i < want.length; ++i) {
+    assert.strictEqual(got[i].id + got[i].content + got[i].time, want[i].id + want[i].content + want[i].time, 'push ' + i);
+  }
+  assert.strictEqual(t.m.reloads, 0, 'never read whole again');
+  assert.strictEqual(bbs.looks, 20);
+});
+
+testAsync('live pushes: more than a dozen pages at once (the app away a while): the article read whole again, then on from there; cannot line up at all: stopped after 2 tries', async function() {
+  var bbs = new FakeBbsArticle(10);
+  var t = liveScreen(bbs, bbs.pushes());
+  t.m.liveStart(t.screen);
+  await t.m.liveTick(t.screen);
+  assert.strictEqual(t.screen.live.line, bbs.lines.length);
+  for (var k = 0; k < 23 * 13; ++k) bbs.add();
+  await t.m.liveTick(t.screen);
+  assert.strictEqual(t.m.reloads, 1);
+  bbs.add('newone', '來了');
+  await t.m.liveTick(t.screen);
+  var got = t.screen.article.pushes;
+  assert.strictEqual(got.length, bbs.pushes().length);
+  assert.strictEqual(got[got.length - 1].id, 'newone');
+  // never lines up: the real liveReload gives up after LIVE_RELOADS
+  var bbs2 = new FakeBbsArticle(30);
+  var t2 = liveScreen(bbs2, [{ tag: '推', id: 'ghost', content: '不在 BBS 上', time: '01/01 00:00' }]);
+  var fetched = 0;
+  t2.m.liveReload = JJMobile.prototype.liveReload;
+  t2.m.app.reader.fetchArticle = function() { fetched++; return Promise.resolve({ pushes: [{ tag: '推', id: 'ghost', content: 'x', time: '01/01 00:00' }], body: null }); };
+  t2.m.redrawArticle = function(sc, a) { sc.article = a; };
+  t2.screen.view = { scrollTop: 0, scrollHeight: 0, clientHeight: 0, querySelector: function() { return null; } };
+  t2.m.liveStart(t2.screen);
+  for (var j = 0; j < 4; ++j) { await t2.m.liveTick(t2.screen); await new Promise(function(r) { setTimeout(r, 0); }); }
+  assert.strictEqual(fetched, 2);
+  assert.strictEqual(t2.screen.live, null, 'stopped');
+});
+
+testAsync('live pushes: one\'s own push is found on the BBS right after it is sent (no waiting for www.ptt.cc); not logged in or 即時推文 off: no BBS', async function() {
+  var bbs = new FakeBbsArticle(20);
+  var t = liveScreen(bbs, bbs.pushes());
+  t.m.liveStart(t.screen);
+  await t.m.liveTick(t.screen);
+  var mine = { id: 'tester', text: '我自己推的', kind: '1' };
+  bbs.add('voter1'); bbs.add('tester', '我自己推的'); bbs.add('voter2');
+  t.screen.pendingPush = mine;
+  assert.strictEqual(await t.m.liveTick(t.screen, mine), true);
+  assert.ok(JJMobile.hasPush(t.screen.article, mine));
+  // the BBS fails: false (the web page is waited for instead), and the next look waits longer
+  t.m.ptt.tailArticle = function() { return Promise.reject(new Error('PTT 沒有回應')); };
+  assert.strictEqual(await t.m.liveTick(t.screen, { id: 'tester', text: '再一則' }), false);
+  t.screen.view = { scrollTop: 0, scrollHeight: 0, clientHeight: 0 };
+  assert.strictEqual(t.m.liveWait(t.screen), 3000);
+  await t.m.liveTick(t.screen);
+  assert.strictEqual(t.m.liveWait(t.screen), 6000);
+  t.m.ptt.user = '';
+  assert.ok(!t.m.liveOn(t.screen));
+  t.m.ptt.user = 'tester';
+  t.m.app.pref.values.liveTail = false;
+  assert.ok(!t.m.liveOn(t.screen));
+  t.m.app.pref.values.liveTail = true;
+  t.screen.url = 'jjterm:art/Test/7';
+  assert.ok(!t.m.liveOn(t.screen), 'an article opened from a BBS list');
 });
 
 testAsync('www.ptt.cc busy (429 / 5xx / no answer): left alone 2 s, 4 s, 8 s ... up to a minute, at most 3 pages at a time, what the user opened first', async function() {

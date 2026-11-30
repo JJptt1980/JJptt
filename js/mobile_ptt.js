@@ -85,10 +85,16 @@ JJPtt.prototype.connected = function() {
 // others still in the queue, so a long background read can give way.
 JJPtt.prototype.run = function(job, bg) {
   var self = this;
-  var go = job;
+  var start = function() {
+    // any other job moves the screen on: the article the list's cursor
+    // was left on (hereUrl, see tailArticle) is not known any more
+    if (!job.keepsPlace) self.hereUrl = null;
+    return job();
+  };
+  var go = start;
   if (!bg) {
     this.fgWaiting = (this.fgWaiting || 0) + 1;
-    go = function() { self.fgWaiting--; return job(); };
+    go = function() { self.fgWaiting--; return start(); };
   }
   var p = this.queue.then(go, go).catch(function(err) {
     self.lastFailure = { at: Date.now(), message: (err && err.message) || String(err), screen: self.screen() };
@@ -540,7 +546,7 @@ JJPtt.prototype.toArticle = function(url, again) {
     if (/找不到這個文章代碼|找不到|沒有這篇/.test(self.screen())) throw new Error('在 PTT 上找不到這篇文章');
     return self.urlHere();
   }).then(function(here) {
-    if (JJPtt.sameArticle(here, url)) return;
+    if (JJPtt.sameArticle(here, url)) { self.hereUrl = url; return; }
     console.log('JJptt BBS 文章代碼跳到別篇', url, here);
     if (again) throw new Error('PTT 跳到別篇文章了，請再試一次');
     // out of a search (系列文章) first; ← in the whole list would leave the board
@@ -1526,6 +1532,86 @@ JJPtt.prototype.readPages = function(onPage) {
     for (var i = 0; i < lines.length; ++i) if (lines[i] === undefined) lines[i] = '';
     return lines;
   });
+};
+
+// ---- live pushes (JJMobile live, js/mobile_live.js) ------------------------------
+
+// The article's newest lines, read on the BBS: opened (from the list's
+// cursor when it was left on it -- after a push, or the last look --
+// else jumped to by its AID), End, then Page Up until line `since` + 1 is
+// on screen (nothing missed), or, with no `since`, until enough(lines,
+// first, total) says so; then back to the list. Line numbers are PTT's
+// own (目前顯示: 第 a~b 行), so a line read twice is the same line, and a
+// push is never shown twice or left out. Resolves with { lines: { number:
+// text }, first, total }; first > since + 1: more came than TAIL_PAGES
+// pages (read the whole article again).
+JJPtt.TAIL_PAGES = 12;
+JJPtt.prototype.tailArticle = function(url, since, enough) {
+  var self = this;
+  var board = JJPtt.boardFromUrl(url);
+  var lines = {}, first = Infinity, total = 0, pages = 0;
+  var status = function() {
+    var buf = self.app.buf;
+    return buf.getRowText((buf.rows || 24) - 1, 0, buf.cols).parseStatusRow();
+  };
+  var grab = function() {
+    var buf = self.app.buf, n = buf.rows || 24, st = status();
+    if (!st) throw new Error('PTT 沒有打開這篇文章');
+    for (var r = 0; r < n - 1 && st.rowIndexStart + r <= st.rowIndexEnd; ++r) {
+      lines[st.rowIndexStart + r] = buf.getRowText(r, 0, buf.cols).replace(/\s+$/, '');
+    }
+    first = Math.min(first, st.rowIndexStart);
+    total = Math.max(total, st.rowIndexEnd);
+    return st;
+  };
+  var back = function() {
+    var st = grab();
+    var have = since ? first <= since + 1 : !!(enough && enough(lines, first, total));
+    if (have || st.rowIndexStart <= 1 || ++pages >= JJPtt.TAIL_PAGES) return;
+    var prev = self.screen();
+    self.send('\x1b[5~');  // Page Up
+    return self.wait({ up: /瀏覽 第/ }, 6000, prev, '往上讀推文').then(function() {
+      return self.quiet(100, 1500);
+    }).then(back);
+  };
+  var job = function() {
+    return self.ensureIn().then(function() {
+      // in it already: PTT opens it again after a push
+      if (status() && self.hereUrl === url) return;
+      var out = Promise.resolve();
+      if (status()) {  // in another one
+        var prev0 = self.screen();
+        self.send('q');
+        out = self.settle(prev0, 1500);
+      }
+      return out.then(function() {
+        return self.hereUrl === url && self.inList(board) ? null : self.toArticle(url);
+      }).then(function() {
+        var before = self.screen();
+        self.send('\r');
+        return self.wait({ article: /瀏覽 第/, gone: /本文已被刪除|找不到/ }, 8000, before, '打開文章');
+      }).then(function(k) {
+        if (k === 'gone') throw new Error('這篇文章已經被刪除了');
+      });
+    }).then(function() {
+      var st = status();
+      if (st && st.pagePercent >= 100) return;
+      var prev = self.screen();
+      self.send('\x1b[4~');  // End: the last page
+      return self.wait({ end: { test: function() { var s2 = status(); return !!s2 && s2.pagePercent >= 100; } } }, 6000, prev, '到最後一頁');
+    }).then(function() {
+      return self.quiet(150, 2000).then(function() { return self.steady(300); });
+    }).then(back).then(function() {
+      var prev = self.screen();
+      self.send('q');
+      return self.settle(prev, 1500);
+    }).then(function() {
+      self.hereUrl = url;  // the list's cursor on it: the next look opens it at once
+      return { lines: lines, first: first, total: total };
+    });
+  };
+  job.keepsPlace = true;
+  return this.run(job, true);
 };
 
 // An article (its www.ptt.cc address, or jjterm:art/...) read on the BBS.

@@ -42,6 +42,7 @@ JJMobile.prototype.renderArticle = function(screen) {
     if (shown) draw(article);
     else self.fillArticle(screen, article);
     if (!self.freshen(screen, article, key) && screen.list) self.prefetchList(screen.list, screen.index + 1);
+    self.liveStart(screen);  // new pushes from the BBS as they come (js/mobile_live.js)
   }).catch(function(err) {
     wait.remove();
     self.loaded(screen, '失敗');
@@ -503,7 +504,7 @@ JJMobile.hasPush = function(article, mine) {
   if (!article || !mine) return false;
   var id = String(mine.id || '').toLowerCase(), text = String(mine.text || '').slice(0, 6);
   var ps = article.pushes || [];
-  for (var i = ps.length - 1; i >= 0 && i >= ps.length - 60; --i) {
+  for (var i = ps.length - 1; i >= 0 && i >= ps.length - 300; --i) {  // (pushes come fast on a big night)
     if (String(ps[i].id || '').toLowerCase() === id && String(ps[i].content || '').indexOf(text) >= 0) return true;
   }
   return false;
@@ -665,7 +666,46 @@ JJMobile.prototype.reloadAfterPost = function(screen, mine) {
   list.appendChild(row);
   var c = screen.view.querySelector('.jjm-compose');
   if (c) c.scrollIntoView({ block: 'end', behavior: 'smooth' });
-  // 2. quietly, until www.ptt.cc has it
+  // 2. the BBS is on the article right after the push: its last page read
+  // there (live pushes, js/mobile_live.js) has the push at once, with
+  // whatever else came meanwhile -- www.ptt.cc only when that fails
+  if (this.liveOn && this.liveOn(screen)) {
+    if (!screen.live) this.liveStart(screen);
+    this.liveTick(screen, mine).then(function(found) {
+      if (!found && screen.pendingToken === token && screen.pendingPush === mine) self.waitWebForPush(screen, mine, token);
+    });
+    return;
+  }
+  this.waitWebForPush(screen, mine, token);
+};
+
+// The pushes of the article on screen: the one just sent marked (and
+// opened when it is inside a folded 連推 / 連續回覆 run -- it looked gone).
+JJMobile.prototype.markMine = function(screen, mine) {
+  var v = screen.view;
+  var rows = v.querySelectorAll('.jjm-pushes .jjm-push:not(.jjm-run-row):not(.jjm-push-mine)');
+  var id = String(mine.id).toLowerCase(), text = String(mine.text).slice(0, 6);
+  for (var i = rows.length - 1; i >= 0 && i >= rows.length - 300; --i) {
+    var who = ((rows[i].querySelector('.jjm-push-id') || {}).textContent || '').trim().toLowerCase();
+    var said = (rows[i].querySelector('.jjm-push-text') || {}).textContent || '';
+    if (who === id && said.indexOf(text) >= 0) {
+      rows[i].classList.add('jjm-push-new');
+      var run = rows[i].closest('.jjm-run');
+      if (run && !run.classList.contains('jjm-run-open')) {
+        run.classList.add('jjm-run-open');
+        var tg = run.querySelector('.jjm-run-toggle');
+        if (tg) tg.textContent = '▾ 收起';
+      }
+      return rows[i];
+    }
+  }
+  return null;
+};
+
+// Not on the BBS: www.ptt.cc read again quietly, less and less often,
+// until it has the push.
+JJMobile.prototype.waitWebForPush = function(screen, mine, token) {
+  var self = this;
   var tries = 0;
   var round = function() {
     if (screen.pendingToken !== token || screen.pendingPush !== mine) return;  // another push / done
@@ -682,26 +722,8 @@ JJMobile.prototype.reloadAfterPost = function(screen, mine) {
       var v = screen.view;
       var atBottom = v.scrollHeight - v.scrollTop - v.clientHeight < 400;
       var top = v.scrollTop;
-      v.innerHTML = '';
-      self.fillArticle(screen, article);
-      // also inside a 連推 / 連續回覆 run: several pushes in a row are drawn
-      // folded as one line, and the push just sent looked gone -- open it
-      var rows = v.querySelectorAll('.jjm-pushes .jjm-push:not(.jjm-run-row)');
-      var id = String(mine.id).toLowerCase(), text = String(mine.text).slice(0, 6);
-      for (var i = rows.length - 1; i >= 0 && i >= rows.length - 30; --i) {
-        var who = ((rows[i].querySelector('.jjm-push-id') || {}).textContent || '').trim().toLowerCase();
-        var said = (rows[i].querySelector('.jjm-push-text') || {}).textContent || '';
-        if (who === id && said.indexOf(text) >= 0) {
-          rows[i].classList.add('jjm-push-new');
-          var run = rows[i].closest('.jjm-run');
-          if (run && !run.classList.contains('jjm-run-open')) {
-            run.classList.add('jjm-run-open');
-            var tg = run.querySelector('.jjm-run-toggle');
-            if (tg) tg.textContent = '▾ 收起';
-          }
-          break;
-        }
-      }
+      self.redrawArticle(screen, article);
+      self.markMine(screen, mine);
       if (atBottom) {
         var box2 = v.querySelector('.jjm-compose');
         if (box2) box2.scrollIntoView({ block: 'end' });
@@ -723,6 +745,26 @@ JJMobile.prototype.reloadAfterPost = function(screen, mine) {
     setTimeout(round, JJMobile.retryDelay(tries++));
   };
   next();
+};
+
+// The article drawn again from scratch, what is being typed in the push
+// box kept (text, 推 / 噓 / →, the keyboard up).
+JJMobile.prototype.redrawArticle = function(screen, article) {
+  var v = screen.view;
+  var old = v.querySelector('.jjm-compose input');
+  var typed = old ? old.value : '', focused = !!old && document.activeElement === old;
+  var kindOn = v.querySelector('.jjm-compose .jjm-kinds .jjm-on');
+  var kindIdx = kindOn ? Array.prototype.indexOf.call(kindOn.parentNode.children, kindOn) : 0;
+  v.innerHTML = '';
+  this.fillArticle(screen, article);
+  var input = v.querySelector('.jjm-compose input');
+  if (input && typed) {
+    input.value = typed;
+    input.dispatchEvent(new Event('input'));
+  }
+  var kinds = v.querySelector('.jjm-compose .jjm-kinds');
+  if (kinds && kindIdx > 0 && kinds.children[kindIdx]) kinds.children[kindIdx].click();
+  if (input && focused) input.focus();
 };
 
 JJMobile.prototype.shortTime = function(t) {
@@ -775,7 +817,10 @@ JJMobile.prototype.swipeArticles = function(screen) {
 
 // One node per push: who, what, when, and what the insights / fact check
 // say about them -- the same findings as the extension, laid out for a phone.
-JJMobile.prototype.pushInfo = function(article, fact) {
+// from: rows only for the pushes from there on (live pushes, js/mobile_live.js);
+// the ones before still count (same IP, 連推 colours, floors).
+JJMobile.prototype.pushInfo = function(article, fact, from) {
+  from = from || 0;
   var self = this;
   var el = JJMobile.el;
   var reader = this.app.reader;
@@ -805,6 +850,7 @@ JJMobile.prototype.pushInfo = function(article, fact) {
     var id = p.id.toLowerCase();
     var black = isBlack(id);
     if (black && hide && pref.hidesBlacklisted(id)) return;
+    if (i < from) { insights.repeatColor(repeatColors, id, countById[id]); return; }
     var chips = [];   // [text, level]
     var level = '';
     var flag = '';

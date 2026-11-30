@@ -98,6 +98,7 @@ var DEFAULT_PREFS = {
   factFloodRunKeepRemoved : true,
   factFloodRunBoards : '',
   readerGroupRuns : true,
+  liveTail : true,  // app: new pushes read on the BBS as they come (js/mobile_live.js)
   readerCollapseRuns : true,
   readerCollapseRunMin : 5,
   readerCollapseAuthorRuns : false,
