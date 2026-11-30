@@ -207,7 +207,12 @@ PttReader.prototype.waitForPush = function(h, key) {
     self.fetchArticle(url + (url.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now()).then(function(article) {
       last = article;
       if (article.pushes.length > pf.count) return done(article);
-      setTimeout(round, PttReader.retryDelay(tries++));
+      // www.ptt.cc lags (minutes on a busy night): the new pushes read on
+      // the hidden BBS connection instead
+      return self.pushesFromBbs(url, article).then(function(a2) {
+        if (a2 && a2.pushes.length > pf.count) return done(a2);
+        if (stillHere()) setTimeout(round, PttReader.retryDelay(tries++));
+      });
     }, function(err) {
       // www.ptt.cc down: the terminal already has the push
       if (self.canReadTerminal(err)) {
@@ -218,6 +223,30 @@ PttReader.prototype.waitForPush = function(h, key) {
   };
   var tries = 0;
   round();
+};
+
+// The article (from www.ptt.cc) with the pushes it does not have yet, read
+// at the end of the article on the hidden BBS connection (extension, a
+// PTT account saved in 設定: bgPtt) and lined up by the pushes it has
+// (JJMobile.liveAnchor, as the app's live pushes). Resolves null when it
+// can't (no saved account, the web version, nothing new, not lined up).
+PttReader.prototype.pushesFromBbs = function(url, article) {
+  var bg = null;
+  try { bg = this.bgPtt(); } catch (e) {}
+  if (!bg || !bg.tailArticle || typeof JJMobile === 'undefined' || !JJMobile.liveAnchor) return Promise.resolve(null);
+  var pushes = article.pushes || [];
+  return bg.tailArticle(PttReader.articleUrl(url), null, function(lines, first) {
+    return JJMobile.liveAnchor(lines, first, pushes) !== null;
+  }).then(function(r) {
+    var at = JJMobile.liveAnchor(r.lines, r.first, pushes);
+    var fresh = at === null ? null : JJMobile.livePushes(r.lines, at, r.total);
+    if (!fresh || !fresh.length) return null;
+    JJMobile.appendPushes(article, fresh);
+    return article;
+  }).catch(function(err) {
+    console.log('JJptt 推文後從 BBS 讀', err && err.message);
+    return null;
+  });
 };
 
 // ---- fetching ------------------------------------------------------------

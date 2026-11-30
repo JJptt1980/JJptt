@@ -176,9 +176,18 @@ JJMobile.livePushes = function(lines, start, total) {
 // marks them, so the next full drawing has them too), then on screen.
 JJMobile.prototype.liveAdd = function(screen, article, fresh) {
   var st = screen.live;
+  var from = article.pushes.length;
+  JJMobile.appendPushes(article, fresh);
+  st.todo.push(from);
+  this.liveDraw(screen);
+};
+
+// Pushes read on the BBS added to an article: to its pushes, and to its page
+// as www.ptt.cc marks them (so drawing it again has them). Also the
+// extension's reading mode after a push (PttReader.pushesFromBbs).
+JJMobile.appendPushes = function(article, fresh) {
   var body = article.body;
   var doc = (body && body.ownerDocument) || document;
-  var from = article.pushes.length;
   fresh.forEach(function(p) {
     if (body) {
       var d = doc.createElement('div');
@@ -199,8 +208,6 @@ JJMobile.prototype.liveAdd = function(screen, article, fresh) {
     article.pushes.push({ tag: p.tag, id: p.id, content: p.content, ip: p.ip, time: p.time, live: true,
                           block: prev && prev.block ? prev.block : 1 });
   });
-  st.todo.push(from);
-  this.liveDraw(screen);
 };
 
 // On screen: the new rows under the others (no drawing again: the place,

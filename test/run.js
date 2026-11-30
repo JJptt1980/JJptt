@@ -1432,6 +1432,42 @@ testAsync('reader (extension): after X, back on the article -> waits for the pus
   assert.strictEqual(fetched.length, 2);
   assert.ok(/M\.1\.A\.1\.html\?_=\d+$/.test(fetched[0]), fetched[0]);
 });
+testAsync('reader (extension): after X, www.ptt.cc still without the push (it lags minutes on a busy night): the new pushes read on the hidden BBS connection, shown at once', async function() {
+  var h = { board: 'Test', author: 'a', title: 't', key: 'Test|a|t' };
+  var r = Object.create(PttReader.prototype);
+  var shown = [], fetched = 0, tails = 0;
+  r.app = { buf: { pageState: 3 }, conn: { send: function() {} }, setInputAreaFocus: function() {} };
+  r.enabled = true;
+  r.available = function() { return true; };
+  r.trackTerminal = function() { r.lastHeader = h; };
+  r.headerFromTerminal = function() { return h; };
+  r.close = function() {};
+  r.render = function(a) { shown.push(a.pushes.map(function(p) { return p.id + ':' + p.content; })); };
+  r.show = r.restorePosition = function() {};
+  r.openFor = function() {};
+  var bbs = new FakeBbsArticle(5);
+  var web = bbs.pushes();
+  r.fetchArticle = function() { fetched++; return Promise.resolve({ url: 'u', body: null, pushes: web.map(function(p) { return Object.assign({}, p); }) }); };
+  bbs.add('me', '我推的');
+  r.bgPtt = function() { return { tailArticle: function(u, since, enough) { tails++; assert.ok(!/\?/.test(u), u); return bbs.tail(since, enough); } }; };
+  r.currentKey = h.key;
+  r.article = { url: 'https://www.ptt.cc/bbs/Test/M.1.A.1.html', pushes: web };
+  var poll = PttReader.RETRY_WAITS;
+  PttReader.RETRY_WAITS = [5];
+  try {
+    r.closeAndSend('X');
+    r.app.buf.pageState = 0; r.onTerminalUpdate();
+    r.app.buf.pageState = 3; r.onTerminalUpdate();
+    await new Promise(function(res) { setTimeout(res, 60); });
+  } finally {
+    PttReader.RETRY_WAITS = poll;
+  }
+  assert.strictEqual(fetched, 1, 'no more looks at www.ptt.cc');
+  assert.strictEqual(tails, 1);
+  assert.strictEqual(shown.length, 1);
+  assert.strictEqual(shown[0].length, 6);
+  assert.strictEqual(shown[0][5], 'me:我推的');
+});
 testAsync('board prompt: waits for 請輸入看板名稱, not the list header\'s 「選擇看板」', async function() {
   // straight from the list of another board, the prompt shows only after a while
   var s = LOGIN.slice(0, 4);
