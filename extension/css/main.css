@@ -2087,6 +2087,7 @@ body.jj-mobile { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @keyframes jjm-flash { from { background: rgba(156, 204, 101, .35); } to { background: transparent; } }
 .jjm .jjm-push-new { animation: jjm-flash 2.5s ease-out; }
 /* live pushes (js/mobile_live.js): new ones fade in; 「↓ 新推文 N 則」 floats above the box */
+.jjm .jjm-nrec-live, .jjm .jjm-row-live { animation: jjm-live-in 1.6s ease-out; }
 @keyframes jjm-live-in { from { background: rgba(100, 160, 255, .18); } to { background: transparent; } }
 .jjm .jjm-push-live { animation: jjm-live-in 1.6s ease-out; }
 .jjm .jjm-live-chip { position: sticky; bottom: 12px; display: block; margin: 0 auto; z-index: 5;

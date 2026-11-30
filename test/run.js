@@ -3217,6 +3217,34 @@ test('live pushes: the last push from www.ptt.cc found on the BBS (with the two 
   assert.ok(!JJMobile.samePushLine('推 abc: 你好 11/28 20:02', { tag: '推', id: 'abc', content: '你好', time: '11/28 20:01' }));
 });
 
+test('board list from the BBS: 推文數 put right on the rows www.ptt.cc gave (cut titles too), newer articles put on top, one just posted found', function() {
+  var e = function(t, a, n) { return { title: t, author: a, nrec: n || '', url: 'https://www.ptt.cc/x' }; };
+  var screen = { board: 'Gossiping', entries: [e('[公告] 板規', 'mod', ''), e('[問卦] 很長很長很長很長很長的標題到底要多長才會被切掉呢', 'bob', '3'), e('[新聞] 開票', 'amy', '10')] };
+  screen.entries[0].pinned = true;
+  screen.pendingArticle = { author: 'me', title: '我的文' };
+  var m = Object.create(JJMobile.prototype);
+  var set = [], top = [];
+  m.setNrec = function(x) { set.push(x.title + '=' + x.nrec); };
+  m.putOnTop = function(sc, list) { top = list; };
+  var rows = [
+    { num: 100, nrec: '爆', author: 'amy', title: '[新聞] 開票', date: '11/28' },
+    { num: 101, nrec: '25', author: 'bob', title: '[問卦] 很長很長很長很長很長的標題到底要多', date: '11/28' },
+    { num: 102, nrec: '', author: '-', title: '(本文已被刪除) [x]', date: '11/28', deleted: true },
+    { num: 103, nrec: ' 1', author: 'cat', title: '[問卦] 網頁版還沒有', date: '11/28' },
+    { num: 104, nrec: '', author: 'me', title: '[問卦] 我的文', date: '11/28' }];
+  rows[3].nrec = '1';
+  var r = m.mergeList(screen, rows);
+  assert.deepStrictEqual(set, ['[新聞] 開票=爆', '[問卦] 很長很長很長很長很長的標題到底要多長才會被切掉呢=25']);
+  assert.deepStrictEqual(top.map(function(x) { return x.author; }), ['me', 'cat'], 'newest first');
+  assert.ok(/^jjterm:art\/Gossiping\/104#me\//.test(top[0].url), top[0].url);
+  assert.strictEqual(r.added, 2);
+  // nothing lined up: nothing put on top (another list on screen)
+  top = [];
+  m.mergeList({ board: 'X', entries: [e('a', 'b')] }, [{ num: 5, nrec: '', author: 'zz', title: 'other' }]);
+  assert.strictEqual(top.length, 0);
+  assert.ok(!JJMobile.sameListRow({ author: 'bob', title: '[問卦]' }, e('[問卦] 很長', 'bob')), 'a short cut title is not enough');
+});
+
 testAsync('live pushes, election night: 50 pushes a second for a minute, looked at every 3 s -- none missed, none twice, in order', async function() {
   var bbs = new FakeBbsArticle(300);
   var t = liveScreen(bbs, bbs.pushes().slice(0, 280));  // www.ptt.cc 20 behind already

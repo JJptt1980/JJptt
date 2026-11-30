@@ -297,3 +297,101 @@ JJMobile.prototype.liveReload = function(screen) {
     else v.scrollTop = top;
   }, function() {});
 };
+
+// ---- the board's list: 推文數 from the BBS -----------------------------------------
+
+// The newest screen of the board read on the BBS once the list from
+// www.ptt.cc is drawn: its 推文數 put on the rows (www.ptt.cc's lag
+// minutes behind on a big night), and articles it does not list yet put
+// in above the others (opened on the BBS, like a list read there).
+JJMobile.prototype.liveList = function(screen) {
+  var self = this, ptt = this.ptt;
+  var pv = this.app.pref && this.app.pref.values;
+  if ((pv && pv.liveTail === false) || !ptt || !ptt.user || !ptt.newestRows || screen.query) return Promise.resolve();
+  return ptt.newestRows(screen.board).then(function(rows) {
+    if (self.stack.indexOf(screen) < 0 || screen.query) return;
+    self.mergeList(screen, rows);
+  }, function(err) {
+    console.log('JJptt 列表推文數', err && err.message);
+  });
+};
+
+// A BBS list row is this list entry: same author, the title the same (the
+// BBS cuts long ones at the screen's edge).
+JJMobile.sameListRow = function(row, e) {
+  var squash = function(s) { return String(s || '').replace(/\s+/g, ''); };
+  if (String(row.author).toLowerCase() !== String(e.author || '').toLowerCase()) return false;
+  var a = squash(row.title), b = squash(e.title);
+  return !!a && (a === b || (a.length >= 8 && b.indexOf(a) === 0));
+};
+
+JJMobile.prototype.mergeList = function(screen, rows) {
+  var self = this;
+  var entries = (screen.entries || []).filter(function(e) { return !e.pinned && !e.pending; });
+  var used = [], newest = 0, changed = 0, added = [];
+  rows.forEach(function(r) {
+    if (r.deleted) return;
+    var e = null;
+    for (var i = 0; i < entries.length; ++i) {
+      if (used.indexOf(entries[i]) < 0 && JJMobile.sameListRow(r, entries[i])) { e = entries[i]; break; }
+    }
+    if (!e) { r.unmatched = true; return; }
+    used.push(e);
+    newest = Math.max(newest, r.num);
+    if ((e.nrec || '') !== (r.nrec || '')) {
+      e.nrec = r.nrec;
+      self.setNrec(e);
+      changed++;
+    }
+  });
+  // newer than anything www.ptt.cc listed: not there yet
+  if (newest) {
+    rows.forEach(function(r) {
+      if (!r.unmatched || r.deleted || r.num <= newest) return;
+      added.push({ title: r.title, author: r.author, date: r.date, nrec: r.nrec, bbs: true,
+                   url: JJPtt.TERM + 'art/' + encodeURIComponent(screen.board) + '/' + r.num + JJPtt.wantHash(r) });
+    });
+  }
+  this.putOnTop(screen, added.reverse());  // newest first, as the list
+  return { changed: changed, added: added.length };
+};
+
+// The 推文數 badge of a row put right again.
+JJMobile.prototype.setNrec = function(e) {
+  if (!e.row) return;
+  var meta = e.row.querySelector('.jjm-article-meta');
+  if (!meta) return;
+  var old = meta.querySelector('.jjm-nrec');
+  var badge = this.nrecBadge(e.nrec);
+  if (old) old.remove();
+  if (badge) {
+    badge.classList.add('jjm-nrec-live');
+    meta.insertBefore(badge, meta.firstChild);
+  }
+};
+
+// Entries (newest first) put above the list's others, under its 置底 rows;
+// one just posted (剛送出) found among them is done waiting.
+JJMobile.prototype.putOnTop = function(screen, list) {
+  if (!list.length) return;
+  var self = this;
+  var mine = screen.pendingArticle;
+  var firstNormal = 0;
+  while (firstNormal < screen.entries.length && screen.entries[firstNormal].pinned) firstNormal++;
+  var before = null;
+  for (var n = screen.listNode.firstChild; n; n = n.nextSibling) {
+    if (!n.classList.contains('jjm-pinned')) { before = n; break; }
+  }
+  list.forEach(function(e, i) {
+    if (self.hiddenEntry(e) === 'hide') return;
+    screen.entries.splice(firstNormal + i, 0, e);
+    var row = self.entryRow(screen, e);
+    row.classList.add('jjm-row-live');
+    screen.listNode.insertBefore(row, before);
+    if (mine && JJMobile.isMyArticle(e, mine)) {
+      screen.pendingArticle = null;
+      var p = screen.listNode.querySelector('.jjm-pending-article');
+      if (p) p.remove();
+    }
+  });
+};

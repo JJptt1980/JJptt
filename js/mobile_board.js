@@ -92,6 +92,7 @@ JJMobile.prototype.renderBoard = function(screen) {
       screen.loadingMore = false;
       if (first) self.prefetchList(screen, 0);
       if (first && !screen.query && !doc.jjFromTerm) self.prefetchSearches(screen.board);
+      if (first && !screen.query && !doc.jjFromTerm) self.liveList(screen);  // 推文數 from the BBS
       // a short first page: keep going until the screen is full
       if (screen.older && v.scrollHeight <= v.clientHeight + 200) loadMore();
     }).catch(function(err) {
@@ -164,12 +165,17 @@ JJMobile.prototype.hiddenEntry = function(e) {
 };
 
 JJMobile.prototype.appendEntry = function(screen, e) {
+  if (this.hiddenEntry(e) === 'hide') return;
+  screen.entries.push(e);
+  screen.listNode.appendChild(this.entryRow(screen, e));
+};
+
+// A list row for entry e (its place in screen.entries looked up when it is
+// tapped: rows from the BBS are put in above the others, js/mobile_live.js).
+JJMobile.prototype.entryRow = function(screen, e) {
   var self = this;
   var el = JJMobile.el;
   var hidden = this.hiddenEntry(e);
-  if (hidden === 'hide') return;
-  var index = screen.entries.length;
-  screen.entries.push(e);
   var row = el('button', 'jjm-row jjm-article');
   row.type = 'button';
   if (hidden) row.classList.add('jjm-faded');
@@ -199,9 +205,9 @@ JJMobile.prototype.appendEntry = function(screen, e) {
   e.row = row;
   JJMobile.tap(row, function() {
     if (!e.url) return;
-    self.open({ type: 'article', url: e.url, list: screen, index: index, title: screen.board });
+    self.open({ type: 'article', url: e.url, list: screen, index: screen.entries.indexOf(e), title: screen.board });
   });
-  screen.listNode.appendChild(row);
+  return row;
 };
 
 JJMobile.prototype.styleAuthor = function(e) {

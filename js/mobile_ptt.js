@@ -1341,13 +1341,8 @@ JJPtt.prototype.boardPage = function(board, before, query) {
       // a number then Enter jumps there; End: the newest article
       return self.sendSync(before > 1 ? String(before - 1) + '\r' : '\x1b[4~', 2000);
     }).then(function() {
-      var buf = self.app.buf, rows = [], low = 0;
-      for (var r = 1; r < (buf.rows || 24) - 1; ++r) {
-        var a = JJPtt.parseArticleRow(buf.getRowText(r, 0, buf.cols));
-        if (!a || !a.num || (before && a.num >= before)) continue;  // 置底 have no number to open
-        rows.push(a);
-        if (!low || a.num < low) low = a.num;
-      }
+      var rows = self.listRows(before), low = 0;
+      rows.forEach(function(a) { if (!low || a.num < low) low = a.num; });
       var older = low > 1 ? JJPtt.TERM + (query ? 'search/' : 'list/') + encodeURIComponent(board) + '/' + low +
         (query ? '/' + encodeURIComponent(query) : '') : '';
       if (query) rows.reverse();
@@ -1357,6 +1352,34 @@ JJPtt.prototype.boardPage = function(board, before, query) {
       throw e;
     });
   });
+};
+
+// The article rows on the list screen now (below `before`); 置底 have no
+// number to open and are left out.
+JJPtt.prototype.listRows = function(before) {
+  var buf = this.app.buf, rows = [];
+  for (var r = 1; r < (buf.rows || 24) - 1; ++r) {
+    var a = JJPtt.parseArticleRow(buf.getRowText(r, 0, buf.cols));
+    if (!a || !a.num || (before && a.num >= before)) continue;
+    rows.push(a);
+  }
+  return rows;
+};
+
+// The newest screen of a board's list on the BBS, as rows, in the
+// background (js/mobile_live.js: 推文數 and articles www.ptt.cc does not
+// have yet).
+JJPtt.prototype.newestRows = function(board) {
+  var self = this;
+  return this.run(function() {
+    return self.ensureIn().then(function() {
+      return self.toList(board, '');
+    }).then(function() {
+      return self.sendSync('\x1b[4~', 2000);
+    }).then(function() {
+      return self.listRows(0);
+    });
+  }, true);
 };
 
 // Into a board's article list as toBoard does, then PTT's own search
