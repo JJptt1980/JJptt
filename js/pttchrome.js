@@ -2037,7 +2037,6 @@ pttchrome.App.prototype.setupContextMenus = function() {
   $('#cmenu_openUrlNewTab a').text(i18n('cmenu_openUrlNewTab'));
   $('#cmenu_copyLinkUrl a').text(i18n('cmenu_copyLinkUrl'));
   $('#cmenu_mouseBrowsing a').text(i18n('cmenu_mouseBrowsing'));
-  $('#cmenu_goToOtherSite a').text(i18n('cmenu_goToOtherSite'));
   $('#cmenu_showInputHelper a').text(i18n('cmenu_showInputHelper'));
   $('#cmenu_showLiveArticleHelper a').text(i18n('cmenu_showLiveArticleHelper'));
   $('#cmenu_addBlacklistUserId a').html(i18n('cmenu_addBlacklistUserId')+' <span id="cmenuAddBlacklistUserIdContent"></span>');
@@ -2077,9 +2076,6 @@ pttchrome.App.prototype.setupContextMenus = function() {
     },
     'cmenu_mouseBrowsing': function() { 
       self.switchMouseBrowsing(); 
-    },
-    'cmenu_goToOtherSite': function() { 
-      self.doGoToOtherSite(); 
     },
     'cmenu_showInputHelper': function() { 
       self.inputHelper.showHelper(); 
