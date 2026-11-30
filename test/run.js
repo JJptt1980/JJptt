@@ -3180,6 +3180,16 @@ function liveScreen(bbs, webPushes) {
   return { m: m, screen: screen };
 }
 
+test('BBS article page: the rows read go past PTT\'s 目前顯示 line on the last page (it said 01~10 with one\'s push on row 11)', function() {
+  var rows = ['作者 x', '標題 t', '時間 t', '──', '', '68', '', '--', '※ 發信站', '※ 文章網址', '→ me: hi  11/30 16:27'];
+  while (rows.length < 23) rows.push('');
+  var buf = { rows: 24, cols: 80, getRowText: function(r) { return rows[r] || ''; } };
+  assert.strictEqual(JJPtt.pageRows(buf, { rowIndexStart: 1, rowIndexEnd: 10, pagePercent: 100 }), 11);
+  assert.strictEqual(JJPtt.pageRows(buf, { rowIndexStart: 1, rowIndexEnd: 10, pagePercent: 40 }), 10, 'not the last page: as PTT says');
+  rows[11] = ''; rows[10] = '';
+  assert.strictEqual(JJPtt.pageRows(buf, { rowIndexStart: 1, rowIndexEnd: 10, pagePercent: 100 }), 10);
+});
+
 test('live pushes: the last push from www.ptt.cc found on the BBS (with the two before it), or the 文章網址 line with no pushes yet', function() {
   var bbs = new FakeBbsArticle(40);
   var r;

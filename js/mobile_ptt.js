@@ -1483,7 +1483,8 @@ JJPtt.prototype.readPages = function(onPage) {
     var buf = self.app.buf, n = buf.rows || 24;
     var st = buf.getRowText(n - 1, 0, buf.cols).parseStatusRow();
     if (!st) return null;
-    for (var r = 0; r < n - 1 && st.rowIndexStart + r <= st.rowIndexEnd; ++r) {
+    var rows = JJPtt.pageRows(buf, st);
+    for (var r = 0; r < rows; ++r) {
       lines[st.rowIndexStart - 1 + r] = buf.getRowText(r, 0, buf.cols).replace(/\s+$/, '');
       lines.html[st.rowIndexStart - 1 + r] = JJPtt.rowHtml(buf, r);
     }
@@ -1534,6 +1535,21 @@ JJPtt.prototype.readPages = function(onPage) {
   });
 };
 
+// How many screen rows of the article page to read. PTT's status line
+// (目前顯示: 第 a~b 行) can leave out the newest lines: right after a push
+// it said 第 01~10 行 with the push on row 11 -- so on the last page the
+// rows are read down to the last one with anything on it.
+JJPtt.pageRows = function(buf, st) {
+  var n = (buf.rows || 24) - 1;
+  var rows = Math.min(n, st.rowIndexEnd - st.rowIndexStart + 1);
+  if (st.pagePercent >= 100) {
+    for (var r = n - 1; r >= rows; --r) {
+      if (buf.getRowText(r, 0, buf.cols).trim()) { rows = r + 1; break; }
+    }
+  }
+  return rows;
+};
+
 // ---- live pushes (JJMobile live, js/mobile_live.js) ------------------------------
 
 // The article's newest lines, read on the BBS: opened (from the list's
@@ -1555,13 +1571,14 @@ JJPtt.prototype.tailArticle = function(url, since, enough) {
     return buf.getRowText((buf.rows || 24) - 1, 0, buf.cols).parseStatusRow();
   };
   var grab = function() {
-    var buf = self.app.buf, n = buf.rows || 24, st = status();
+    var buf = self.app.buf, st = status();
     if (!st) throw new Error('PTT 沒有打開這篇文章');
-    for (var r = 0; r < n - 1 && st.rowIndexStart + r <= st.rowIndexEnd; ++r) {
+    var rows = JJPtt.pageRows(buf, st);
+    for (var r = 0; r < rows; ++r) {
       lines[st.rowIndexStart + r] = buf.getRowText(r, 0, buf.cols).replace(/\s+$/, '');
     }
     first = Math.min(first, st.rowIndexStart);
-    total = Math.max(total, st.rowIndexEnd);
+    total = Math.max(total, st.rowIndexStart + rows - 1);
     return st;
   };
   var back = function() {
