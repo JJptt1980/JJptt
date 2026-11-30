@@ -114,6 +114,9 @@ Newest articles on top: 設定 → 排版 (Layout) → tick 「文章列表最�
 
 ## FAQ
 
+**The connection dropped**
+When the network is shaky or PTT is overloaded (an election count, say), JJptt counts down a few seconds and connects again by itself; the notice says "Reconnecting by itself in N s", so there's no need to keep clicking. It never kicks your login elsewhere. To connect right away, click Reconnect in the notice. In the NetTerm-like window, the light at the bottom left is pale green when connected, red when not, and blinks amber while counting down to reconnect.
+
 **I clicked the JJptt icon and it never connects**
 The local helper isn't installed properly, or the browser wasn't fully closed afterwards. Do step 3 again, then `⌘ + Q` (on Windows close every window) and reopen.
 

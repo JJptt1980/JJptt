@@ -10,6 +10,8 @@ JJptt now has an Android app: download it and it works, nothing else to install.
 
 - **FACT**: fast pushes, shared subnets, data-centre IPs… tagged right next to each push, and one tap hands the article to AI; accounts that flood fade out for 24 hours ([how the rules work](fact.en.md)).
 - **Push, reply, post**: your push shows up the moment PTT takes it (marked 「剛送出」, "just sent") — no waiting for PTT's web site (www.ptt.cc) to catch up.
+- **Live pushes**: when you're logged in and an article is open, other people's new pushes are added at the bottom every few seconds, read straight from PTT's BBS rather than the slower web site; the push counts on a board's list come from the BBS too. It keeps up even on nights like an election count, when everyone pushes and the web site slows down. Reading further up, 「↓ 新推文 N 則」 ("N new pushes") appears at the bottom; tap it to jump to the newest. Turn it off under 設定 → 閱讀 → 即時推文 (Settings → Reading → Live pushes).
+- **Reconnects by itself**: if the network drops or PTT is too busy, the app connects again on its own, with a 「重新連線中…」 ("reconnecting…") strip at the top.
 - **Easy reading**: images and news cards inside the article; previous / next can float on the left or right edge for one-handed reading; your PTT favourites come in by themselves when you log in.
 - **Your layout**: text size, line spacing and push style, with a live preview on top; a layout you like becomes a short code (設定 → 版面 →「複製碼」, Settings → Layout → Copy code) to share with friends.
 - **Same settings as the Chrome extension**: a settings file exported from the extension imports straight into the app, and the other way round ([how](settings-file.en.md)).
