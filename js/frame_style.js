@@ -250,7 +250,10 @@ JJFrame.tick = function() {
   var ssh = !!(app && typeof SecureShellConnection !== 'undefined' && app.conn instanceof SecureShellConnection);
   set('.jjf-t', site ? 'JJptt - ' + site : 'JJptt');
   var led = el.querySelector('.jjf-led');
-  if (led) led.classList.toggle('on', on);
+  if (led) {
+    led.classList.toggle('on', on);
+    led.classList.toggle('wait', !on && !!(app && app.reconnecting));  // counting down to connect again
+  }
   if (JJFrame.style === 'kkman') {
     set('.jjf-clock', hm + ':' + pad(d.getSeconds()));
     set('.jjf-up', JJFrame.upTime(on && JJFrame.connectedAt, d.getTime()));

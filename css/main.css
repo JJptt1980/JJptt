@@ -1477,8 +1477,11 @@ body.jj-frame-netterm { background-color: #000; }
 .jjf-netterm .jjf-status { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; padding: 3px 4px; font: 11px Tahoma, "PingFang TC", "Microsoft JhengHei", sans-serif; }
 .jjf-netterm .jjf-status span { border: 1px solid; border-color: #808080 #fff #fff #808080; padding: 1px 6px; }
 .jjf-netterm .jjf-status .jjf-g { flex: 1; min-height: 13px; }
-.jjf-netterm .jjf-status .jjf-led { width: 10px; height: 10px; padding: 0; margin: 0 4px; border-radius: 50%; border: 1px solid #600; background: radial-gradient(circle at 35% 35%, #ffe080, #c08000); }
-.jjf-netterm .jjf-status .jjf-led.on { background: radial-gradient(circle at 35% 35%, #ff8080, #c00000); }
+.jjf-netterm .jjf-status .jjf-led { width: 10px; height: 10px; padding: 0; margin: 0 4px; border-radius: 50%; border: 1px solid #600; background: radial-gradient(circle at 35% 35%, #ff8080, #c00000); }
+.jjf-netterm .jjf-status .jjf-led.on { border-color: #1a6a1a; background: radial-gradient(circle at 35% 35%, #d8ffd0, #6fd060); }
+/* connecting again by itself (pttchrome.App.scheduleReconnect): blinking amber, either style */
+@keyframes jjf-led-blink { 50% { opacity: .35; } }
+.jjf-status .jjf-led.wait { border-color: #7a5200; background: radial-gradient(circle at 35% 35%, #ffe080, #c08000); animation: jjf-led-blink 1s steps(1) infinite; }
 
 /* NetTerm-like welcome screen: big-pixel globe and gold letters */
 #jjFrameSplash {

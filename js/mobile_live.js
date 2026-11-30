@@ -11,14 +11,14 @@ JJMobile.LIVE_WAITS = [3000, 3000, 4000, 6000, 8000, 12000, 15000];  // nothing 
 JJMobile.LIVE_AWAY_MS = 12000;   // read further up, not at the bottom
 JJMobile.LIVE_IDLE_MS = 5000;    // not on show (another screen, the app away): looked at again
 JJMobile.LIVE_DRAW_MS = 800;     // new pushes added at most this often (a flood: in batches)
+JJMobile.LIVE_FADE_MAX = 20;     // more at once: no fade-in
 JJMobile.LIVE_FAIL_MAX_MS = 30000;
 JJMobile.LIVE_RELOADS = 2;       // could not line up: read whole at most this often, then stopped
 // 真.事實查核 over thousands of pushes takes a while (罐頭 compares them all:
-// 150 ms for 3,000 on a Mac, more on a phone): on a big article it is done
-// again at most this often while pushes stream in; the new rows get their
-// tags at the next one.
+// 0.75-1.6 s for 4,000 on the emulator, the screen stuck meanwhile): on a
+// big article it is not done again while pushes stream in -- the new rows
+// come without FACT tags until the article is drawn again (重新整理).
 JJMobile.LIVE_FACT_BIG = 1000;
-JJMobile.LIVE_FACT_MS = 10000;
 
 // Live pushes for this article screen: logged in (the BBS is the user's
 // own connection), a www.ptt.cc article, 設定 → 閱讀 → 即時推文 on.
@@ -193,9 +193,12 @@ JJMobile.prototype.liveAdd = function(screen, article, fresh) {
       });
       body.appendChild(d);
     }
-    article.pushes.push({ tag: p.tag, id: p.id, content: p.content, ip: p.ip, time: p.time, live: true });
+    // the same block of pushes as the one before it (assignBlocks over the
+    // whole article each time took 20-100 ms on thousands)
+    var prev = article.pushes[article.pushes.length - 1];
+    article.pushes.push({ tag: p.tag, id: p.id, content: p.content, ip: p.ip, time: p.time, live: true,
+                          block: prev && prev.block ? prev.block : 1 });
   });
-  if (body) PttReader.assignBlocks(body, article.pushes);
   st.todo.push(from);
   this.liveDraw(screen);
 };
@@ -228,11 +231,14 @@ JJMobile.prototype.liveDraw = function(screen) {
   } else {
     var rows = this.pushInfo(article, this.liveFact(screen, article), from);
     var pending = list.querySelector('.jjm-push-mine');
+    var frag = document.createDocumentFragment();
+    var few = rows.length - from <= JJMobile.LIVE_FADE_MAX;  // a flood: no fade (it is all style work)
     for (var i = from; i < rows.length; ++i) {
       if (!rows[i]) continue;  // blacklisted, hidden
-      rows[i].classList.add('jjm-push-live');
-      list.insertBefore(rows[i], pending || null);
+      if (few) rows[i].classList.add('jjm-push-live');
+      frag.appendChild(rows[i]);
     }
+    list.insertBefore(frag, pending || null);
     if (pending && !screen.pendingPush) pending.remove();
     var title = v.querySelector('.jjm-section');
     if (title) title.textContent = JJMobile.pushTally(article.pushes);
@@ -240,9 +246,7 @@ JJMobile.prototype.liveDraw = function(screen) {
   this.liveBadge(screen, true);
   if (mine) this.markMine(screen, mine);
   if (atBottom || mine) {
-    var box = v.querySelector('.jjm-compose');
-    if (box && box.scrollIntoView) box.scrollIntoView({ block: 'end' });
-    else v.scrollTop = v.scrollHeight;
+    v.scrollTop = v.scrollHeight;  // (the push box is at the bottom)
     st.unseen = 0;
   } else {
     st.unseen += article.pushes.length - from;
@@ -469,12 +473,11 @@ JJMobile.prototype.setLink = function(kind, n) {
   this.linkEl.classList.toggle('jjm-linkbar-busy', kind === 'busy');
 };
 
-// The FACT tags for liveDraw: worked out again, or on a big article the
-// last ones while they are recent (see LIVE_FACT_BIG).
+// The FACT tags for liveDraw: worked out again, but not on a big article
+// (see LIVE_FACT_BIG): the last ones, if any.
 JJMobile.prototype.liveFact = function(screen, article) {
   var st = screen.live;
-  var big = article.pushes.length > JJMobile.LIVE_FACT_BIG;
-  if (big && st.fact && Date.now() - st.factAt < JJMobile.LIVE_FACT_MS) return st.fact;
+  if (article.pushes.length > JJMobile.LIVE_FACT_BIG) return st.fact || { tags: [], report: [] };
   var fact = { tags: [], report: [] };
   if (this.app.factCheck) {
     try { fact = this.app.factCheck.analyze(article); } catch (e) { console.log('fact check', e); }

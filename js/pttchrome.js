@@ -346,8 +346,9 @@ pttchrome.App.prototype.scheduleReconnect = function() {
   var left = A.RECONNECT_WAITS[Math.min(tries, A.RECONNECT_WAITS.length - 1)];
   var base = i18n('alert_connectionText');
   var tick = function() {
-    if (self.connectState === 1 || $('#connectionAlert').css('display') === 'none') return;
+    if (self.connectState === 1 || $('#connectionAlert').css('display') === 'none') { self.reconnecting = false; return; }
     if (left <= 0) {
+      self.reconnecting = false;
       self.reconnects.push(Date.now());
       self.buf.noKickOnce = true;
       $('#connectionAlertText').text(base);
@@ -355,6 +356,8 @@ pttchrome.App.prototype.scheduleReconnect = function() {
       return;
     }
     $('#connectionAlertText').text(i18n('alert_autoReconnect').replace('%s', left));
+    self.reconnecting = true;
+    if (typeof JJFrame !== 'undefined') JJFrame.tick();
     left--;
     self.reconnectTimer = setTimeout(tick, 1000);
   };
