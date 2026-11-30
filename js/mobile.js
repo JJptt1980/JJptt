@@ -143,6 +143,7 @@ JJMobile.prototype.setup = function() {
   reader.schedulePrefetch = function() {};
   this.ptt = new JJPtt(this.app);
   this.watchSelection();  // selected text in an article: 問 AI
+  this.watchLink();  // the BBS connection: back by itself; what is going on, on screen (js/mobile_live.js)
   window.addEventListener('resize', function() { self.fitBar(); });
   this.ptt.onChange(function(state) {
     var top = self.stack[self.stack.length - 1];

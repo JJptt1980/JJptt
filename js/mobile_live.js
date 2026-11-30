@@ -88,7 +88,6 @@ JJMobile.prototype.liveTick = function(screen, mine) {
   var enough = since ? null : function(lines, first) {
     return JJMobile.liveAnchor(lines, first, article.pushes || []) !== null;
   };
-  if (this.setLink) this.setLink('bbs');
   st.busy = this.ptt.tailArticle(screen.url, since, enough).then(function(r) {
     if (screen.live !== st || st.article !== article) return false;
     st.fails = 0;
@@ -103,10 +102,12 @@ JJMobile.prototype.liveTick = function(screen, mine) {
     }
     st.line = r.total;
     st.quiet = fresh.length ? 0 : st.quiet + 1;
+    self.liveBadge(screen, true);
     if (fresh.length) self.liveAdd(screen, article, fresh);
     return mine ? JJMobile.hasPush(article, mine) : false;
   }, function(err) {
     st.fails++;
+    self.liveBadge(screen, false);
     console.log('JJptt 即時推文', err && err.message);
     return false;
   }).then(function(found) {
@@ -234,6 +235,7 @@ JJMobile.prototype.liveDraw = function(screen) {
     var title = v.querySelector('.jjm-section');
     if (title) title.textContent = JJMobile.pushTally(article.pushes);
   }
+  this.liveBadge(screen, true);
   if (mine) this.markMine(screen, mine);
   if (atBottom || mine) {
     var box = v.querySelector('.jjm-compose');
@@ -394,4 +396,73 @@ JJMobile.prototype.putOnTop = function(screen, list) {
       if (p) p.remove();
     }
   });
+};
+
+// 「● 即時」 after 推文 N while the BBS is adding pushes as they come.
+JJMobile.prototype.liveBadge = function(screen, on) {
+  var title = screen.view && screen.view.querySelector && screen.view.querySelector('.jjm-section');
+  if (!title) return;
+  var dot = title.querySelector('.jjm-live-dot');
+  if (on && !dot) title.appendChild(JJMobile.el('span', 'jjm-live-dot', '● 即時'));
+  if (!on && dot) dot.remove();
+};
+
+// ---- the connection -----------------------------------------------------------------
+
+// Logged in and on show: the BBS connection, when it dropped (the phone on
+// another network, PTT busy), is made again by itself -- 2 s, 4 s, 8 s ...
+// a minute apart (never kicking the account's other logins unless 設定
+// says so, as a login by hand). A strip at the top says what is going on:
+// 重新連線中…, or www.ptt.cc busy (429) with no BBS to stand in.
+JJMobile.LINK_WAITS = [2, 4, 8, 15, 30, 60];
+JJMobile.LINK_TICK_MS = 1000;
+JJMobile.prototype.watchLink = function() {
+  var self = this;
+  if (this.linkTimer) return;
+  var tries = 0, next = 0;
+  var tick = function() {
+    self.linkTimer = setTimeout(tick, JJMobile.LINK_TICK_MS);
+    var ptt = self.ptt;
+    if (!ptt || document.hidden) return;
+    var busy = typeof PttReader !== 'undefined' ? PttReader.webBusyFor() : 0;
+    if (!ptt.user) {  // the web site only
+      tries = 0;
+      self.setLink(busy > 1500 ? 'busy' : null, Math.ceil(busy / 1000));
+      return;
+    }
+    if (ptt.connected() && ptt.state === 'in') {
+      tries = 0;
+      self.setLink(null);
+      return;
+    }
+    if (ptt.loggingIn || ptt.state === 'connecting') { self.setLink('reconnect', tries); return; }
+    if (Date.now() < next) { self.setLink('wait', Math.ceil((next - Date.now()) / 1000)); return; }
+    next = Date.now() + JJMobile.LINK_WAITS[Math.min(tries, JJMobile.LINK_WAITS.length - 1)] * 1000;
+    tries++;
+    self.setLink('reconnect', tries);
+    ptt.run(function() { return ptt.ensureIn(); }).then(function() {
+      tries = 0;
+      self.setLink(null);
+    }, function(err) {
+      console.log('JJptt 重新連線', err && err.message);
+    });
+  };
+  tick();
+};
+
+JJMobile.prototype.setLink = function(kind, n) {
+  var text = kind === 'reconnect' ? '和 PTT 的連線斷了，重新連線中…' :
+             kind === 'wait' ? '和 PTT 的連線斷了，' + n + ' 秒後再連' :
+             kind === 'busy' ? 'PTT 網頁版現在太多人，' + n + ' 秒後再試（登入後改走 BBS，比較快）' : '';
+  if (this.linkText === text) return;
+  this.linkText = text;
+  if (!this.root) return;
+  if (!this.linkEl) {
+    this.linkEl = JJMobile.el('div', 'jjm-linkbar');
+    this.linkEl.setAttribute('role', 'status');
+    this.root.appendChild(this.linkEl);
+  }
+  this.linkEl.textContent = text;
+  this.linkEl.style.display = text ? '' : 'none';
+  this.linkEl.classList.toggle('jjm-linkbar-busy', kind === 'busy');
 };

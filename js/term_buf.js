@@ -860,9 +860,12 @@ TermBuf.prototype = {
           var nextLastRowText = this.getRowText(21, 0, this.cols);
           if (lastRowText.parseDuplicatedLoginTextLastRow() && 
               nextLastRowText.parseDuplicatedLoginText()) {
-            if (!this.deleteDupLogin) {
+            // an automatic reconnect never kicks the other login (it could
+            // be the user's own on another computer: they'd kick each other)
+            if (!this.deleteDupLogin || this.noKickOnce) {
               strToSend = 'n' + strToSend;
             }
+            this.noKickOnce = false;
             this.view.conn.send(strToSend);
           }
         }

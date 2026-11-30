@@ -1029,6 +1029,9 @@ locale.zh_TW = {
   "alert_connectionText": {
     "message": "現在要重新連線嗎?"
   },
+  "alert_autoReconnect": {
+    "message": "%s 秒後自動重新連線（不會踢掉你其他地方的登入）"
+  },
   "alert_connectionReconnect": {
     "message": "重新連線 (ENTER)"
   },

@@ -1032,6 +1032,9 @@ locale.en_US = {
   "alert_connectionText": {
     "message": "Would you like to reconnect to the site?"
   },
+  "alert_autoReconnect": {
+    "message": "Reconnecting by itself in %s s (your other logins are not kicked)"
+  },
   "alert_connectionReconnect": {
     "message": "Reconnect (ENTER)"
   },
