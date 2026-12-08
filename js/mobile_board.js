@@ -46,7 +46,7 @@ JJMobile.prototype.renderBoard = function(screen) {
   var v = screen.view;
   var q = screen.query || '';
   var qLabel = /^author:/.test(q) ? '作者 ' + q.slice(7) : /^recommend:/.test(q) ? JJMobile.pushQueryLabel(q.slice(10)) :
-    /^thread:/.test(q) ? '同標題 ' + q.slice(7) : q;
+    /^thread:/.test(q) ? '同標題' : q;
   screen.title = screen.board + (q ? ' · ' + qLabel : '');
   this.titleEl.textContent = screen.title;
   this.fitBar();
@@ -62,6 +62,7 @@ JJMobile.prototype.renderBoard = function(screen) {
   var webUrl = url;
   if (/^thread:/.test(q) && this.ptt && this.ptt.user) url = JJPtt.TERM + 'search/' + encodeURIComponent(screen.board) + '/0/' + encodeURIComponent(q);
   screen.older = url;
+  screen.bbsOnPurpose = url !== webUrl;  // not because www.ptt.cc is down
   screen.loadingMore = false;
 
   var loadMore = function() {
@@ -82,7 +83,7 @@ JJMobile.prototype.renderBoard = function(screen) {
         if (self.stack[self.stack.length - 1] === screen) self.setBar(screen);
       }
       screen.older = page.older;
-      if (first && doc.jjFromTerm) {
+      if (first && doc.jjFromTerm && !screen.bbsOnPurpose) {
         v.insertBefore(el('div', 'jjm-hint jjm-term-note', 'PTT 網頁版現在故障，改用 BBS 連線讀取'), screen.listNode);
       }
       // 置底公告, unless hidden (設定 → 一般; the extension's hidePinned)
@@ -104,6 +105,7 @@ JJMobile.prototype.renderBoard = function(screen) {
       screen.loadingMore = false;
       if (first && url !== webUrl && screen.older === url) {
         screen.older = webUrl;  // the BBS search failed: www.ptt.cc's
+        screen.bbsOnPurpose = false;
         loadMore();
         return;
       }
