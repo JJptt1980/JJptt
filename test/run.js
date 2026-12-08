@@ -2466,6 +2466,13 @@ testAsync('BBS article: Enter, every page by Page Down until 100%, back with q',
   assert.strictEqual(lines[8], '→ bob: 補 11/19 01:03');
 });
 
+test('同標題: thread: is PTT\'s title search on the title without Re: / Fw:', function() {
+  var c = JJPtt.searchCmd('thread:Re: [問卦] 有沒有 Re 的八卦');
+  assert.strictEqual(c.key, '/'); assert.strictEqual(c.text, '[問卦] 有沒有 Re 的八卦');
+  assert.strictEqual(JJPtt.threadTitle('RE: Fw:  Re:[新聞] 標題'), '[新聞] 標題');
+  assert.strictEqual(JJPtt.threadTitle('[問卦] 標題'), '[問卦] 標題');
+});
+
 test('BBS search: www.ptt.cc search?q= as PTT\'s own keys (a / Z /), its addresses and links', function() {
   var c = JJPtt.searchCmd('author:alice');
   assert.strictEqual(c.key, 'a'); assert.strictEqual(c.text, 'alice');

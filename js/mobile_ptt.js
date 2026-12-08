@@ -1199,6 +1199,11 @@ JJPtt.parseArticleRow = function(row) {
   };
 };
 
+// A title without its Re: / Fw: (any number of them): the thread's title.
+JJPtt.threadTitle = function(title) {
+  return String(title || '').replace(/^\s*((re|fw)\s*:\s*)+/i, '').trim();
+};
+
 JJPtt.esc = function(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 };
@@ -1211,6 +1216,9 @@ JJPtt.searchCmd = function(q) {
   q = String(q || '').trim();
   var m;
   if ((m = /^author:\s*(\S+)$/.exec(q))) return { key: 'a', ask: /(搜尋|增加條件) ?作者/, text: m[1] };
+  // 同標題 (www.ptt.cc's thread:): PTT's title search on the title without
+  // Re: / Fw:, which finds the first one and every Re: of it
+  if ((m = /^thread:\s*(.+)$/.exec(q))) return { key: '/', ask: /(搜尋|增加條件) ?標題/, text: JJPtt.threadTitle(m[1]) };
   // PTT counts pushes up to 100 (爆): 200 (止爆) found nothing on the BBS,
   // where www.ptt.cc gives the 爆 ones
   if ((m = /^recommend:\s*(-?\d+)$/.exec(q))) return +m[1] ? { key: 'Z', ask: /搜尋推文數|增加條件 ?推文數/, text: String(Math.max(-100, Math.min(100, +m[1]))) } : null;

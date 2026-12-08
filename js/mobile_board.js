@@ -45,7 +45,8 @@ JJMobile.prototype.renderBoard = function(screen) {
   var el = JJMobile.el;
   var v = screen.view;
   var q = screen.query || '';
-  var qLabel = /^author:/.test(q) ? '作者 ' + q.slice(7) : /^recommend:/.test(q) ? JJMobile.pushQueryLabel(q.slice(10)) : q;
+  var qLabel = /^author:/.test(q) ? '作者 ' + q.slice(7) : /^recommend:/.test(q) ? JJMobile.pushQueryLabel(q.slice(10)) :
+    /^thread:/.test(q) ? '同標題 ' + q.slice(7) : q;
   screen.title = screen.board + (q ? ' · ' + qLabel : '');
   this.titleEl.textContent = screen.title;
   this.fitBar();
@@ -56,6 +57,10 @@ JJMobile.prototype.renderBoard = function(screen) {
   v.appendChild(more);
   var url = JJMobile.WEB + '/bbs/' + encodeURIComponent(screen.board) +
     (screen.query ? '/search?q=' + encodeURIComponent(screen.query) : '/index.html');
+  // 同標題 when logged in: PTT's own search on the BBS (quick, and finds
+  // what www.ptt.cc's search leaves out); the web search if that fails
+  var webUrl = url;
+  if (/^thread:/.test(q) && this.ptt && this.ptt.user) url = JJPtt.TERM + 'search/' + encodeURIComponent(screen.board) + '/0/' + encodeURIComponent(q);
   screen.older = url;
   screen.loadingMore = false;
 
@@ -97,6 +102,11 @@ JJMobile.prototype.renderBoard = function(screen) {
       if (screen.older && v.scrollHeight <= v.clientHeight + 200) loadMore();
     }).catch(function(err) {
       screen.loadingMore = false;
+      if (first && url !== webUrl && screen.older === url) {
+        screen.older = webUrl;  // the BBS search failed: www.ptt.cc's
+        loadMore();
+        return;
+      }
       more.textContent = '';
       if (first) self.loaded(screen, '失敗');
       self.failed(more, err, function() { more.innerHTML = ''; loadMore(); });

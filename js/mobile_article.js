@@ -169,6 +169,13 @@ JJMobile.prototype.fillArticle = function(screen, article) {
   acts.appendChild(JJMobile.iconButton('jjm-btn jjm-btn-quiet', 'ai', '問 AI：這篇是不是事實？', function() {
     self.app.askAi(JJMobile.articleForAi(article));
   }));
+  // every article of the same title: the first one and all its Re:
+  var tTitle = JJPtt.threadTitle(article.meta['標題']), tBoard = article.meta['看板'] || this.currentBoard();
+  if (tTitle && tBoard) {
+    acts.appendChild(JJMobile.iconButton('jjm-btn jjm-btn-quiet', 'list', '同標題文章', function() {
+      self.open({ type: 'board', board: tBoard, query: 'thread:' + tTitle });
+    }));
+  }
   acts.appendChild(JJMobile.iconButton('jjm-btn jjm-btn-quiet', 'external', '在瀏覽器開啟', function() {
     window.open(PttReader.articleUrl(screen.url || article.url), '_blank');
   }));
