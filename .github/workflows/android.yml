@@ -5,6 +5,8 @@ name: Android app
 on:
   push:
     branches: [mobile]
+    # notes and docs only: no new test build (the app would update for nothing)
+    paths-ignore: ['docs/**', '**/*.md']
   workflow_dispatch:
 
 permissions:
