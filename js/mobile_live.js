@@ -107,6 +107,7 @@ JJMobile.prototype.liveTick = function(screen, mine) {
       return false;
     }
     st.line = r.total;
+    st.reloads = 0;  // lined up again: a later burst may read whole again
     st.quiet = fresh.length ? 0 : st.quiet + 1;
     self.liveBadge(screen, true);
     if (fresh.length) self.liveAdd(screen, article, fresh);
@@ -290,19 +291,32 @@ JJMobile.prototype.liveChip = function(screen, n) {
   chip.textContent = '↓ 新推文 ' + n + ' 則';
 };
 
-// Could not line up the BBS with the article: read whole again (www.ptt.cc,
-// or the BBS when it is down), at most LIVE_RELOADS times.
+// Could not line up the BBS with the article: read whole again, at most
+// LIVE_RELOADS times in a row. The first time from www.ptt.cc (quick); after
+// that on the BBS itself -- on a busy night www.ptt.cc lags hundreds of
+// pushes behind (12/16, Stock chat: stuck 213 behind for 10 minutes), so
+// what it gives never lines up with the BBS and live pushes used to stop
+// there without a word. Stopped: a chip says so and starts it again.
 JJMobile.prototype.liveReload = function(screen) {
   var self = this, st = screen.live;
   if (!st) return;
   if (++st.reloads > JJMobile.LIVE_RELOADS) {
     console.log('JJptt 即時推文：對不上，這篇先停');
     this.liveStop(screen);
+    this.liveStopped(screen);
     return;
   }
   delete this.articles[screen.url];
-  var url = screen.url + (screen.url.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now();
-  this.app.reader.fetchArticle(url).then(function(article) {
+  var reader = this.app.reader, got;
+  if (st.reloads > 1 && reader.termDoc) {
+    got = reader.termDoc(screen.url, null, {}).then(function(doc) {
+      return reader.articleFromDoc(doc, screen.url);
+    });
+  } else {
+    var url = screen.url + (screen.url.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now();
+    got = reader.fetchArticle(url);
+  }
+  got.then(function(article) {
     article.url = screen.url;
     self.articles[screen.url] = { promise: Promise.resolve(article), at: Date.now(), done: true };
     if (screen.live !== st || self.stack.indexOf(screen) < 0) return;
@@ -311,6 +325,18 @@ JJMobile.prototype.liveReload = function(screen) {
     if (atBottom) v.scrollTop = v.scrollHeight;
     else v.scrollTop = top;
   }, function() {});
+};
+
+// Live pushes gave up on this article: said on screen, with a way back.
+JJMobile.prototype.liveStopped = function(screen) {
+  var self = this, v = screen.view;
+  this.liveBadge(screen, false);
+  if (!v || !v.appendChild || v.querySelector('.jjm-live-stopped')) return;
+  var chip = JJMobile.button('jjm-live-chip jjm-live-stopped', '即時推文停了・點這裡重新接上', function() {
+    chip.remove();
+    self.liveStart(screen);
+  });
+  v.appendChild(chip);
 };
 
 // ---- the board's list: 推文數 from the BBS -----------------------------------------
