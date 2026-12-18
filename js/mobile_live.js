@@ -26,7 +26,8 @@ JJMobile.prototype.liveOn = function(screen) {
   if (pv && pv.liveTail === false) return false;
   var ptt = this.ptt;
   if (!ptt || !ptt.user || !ptt.tailArticle) return false;
-  return !!screen && !!screen.url && !JJPtt.isTermUrl(screen.url) && !!JJPtt.aidFromUrl(screen.url);
+  return !!screen && !!screen.url && !JJPtt.isTermUrl(screen.url) && !JJMobile.isManUrl(screen.url) &&
+    !!JJPtt.aidFromUrl(screen.url);
 };
 
 JJMobile.prototype.liveStart = function(screen) {

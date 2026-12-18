@@ -3235,6 +3235,34 @@ test('BBS article page: the rows read go past PTT\'s 目前顯示 line on the la
   assert.strictEqual(JJPtt.pageRows(buf, { rowIndexStart: 1, rowIndexEnd: 10, pagePercent: 100 }), 10);
 });
 
+test('精華區: rows from www.ptt.cc /man/ (◆ folder = index.html, ◇ article, → link to a folder, no link = empty slot); the top page of a board', function() {
+  var e = JJMobile.manEntry('/man/Stock/DA50/index.html', '◆ STOCK板板規    (STOCK LAW)');
+  assert.deepStrictEqual(e, { title: 'STOCK板板規    (STOCK LAW)', url: 'https://www.ptt.cc/man/Stock/DA50/index.html', dir: true });
+  e = JJMobile.manEntry('/man/Stock/DA50/M.1637026507.A.609.html', '◇ 股票板板規 V3.2            (2020/03/20修訂)');
+  assert.strictEqual(e.dir, false);
+  assert.strictEqual(e.title, '股票板板規 V3.2            (2020/03/20修訂)');
+  assert.strictEqual(e.url, 'https://www.ptt.cc/man/Stock/DA50/M.1637026507.A.609.html');
+  assert.strictEqual(JJMobile.manEntry('/man/Stock/D2A4/index.html', '→ 關於本板').dir, true);
+  assert.strictEqual(JJMobile.manEntry('/man/Stock/DA50/M.1.A.2.html', '   ＞股票板板規V3.5修正說明').title, '＞股票板板規V3.5修正說明');
+  assert.deepStrictEqual(JJMobile.manEntry('', '◇ <空目錄>'), { title: '<空目錄>', url: '', dir: false });
+  assert.ok(JJMobile.isManUrl('https://www.ptt.cc/man/Stock/DA50/M.1.A.2.html'));
+  assert.ok(!JJMobile.isManUrl('https://www.ptt.cc/bbs/Stock/M.1.A.2.html'));
+  var m = Object.create(JJMobile.prototype);
+  m.app = { pref: { values: {} } }; m.ptt = { user: 'u', tailArticle: function() {} };
+  assert.strictEqual(m.liveOn({ url: 'https://www.ptt.cc/man/Stock/DA50/M.1637026507.A.609.html' }), false, 'no live pushes in 精華區');
+  assert.strictEqual(m.liveOn({ url: 'https://www.ptt.cc/bbs/Stock/M.1637026507.A.609.html' }), true);
+  assert.strictEqual(JJMobile.manUrl('Stock', ''), 'https://www.ptt.cc/man/Stock/index.html');
+  assert.strictEqual(JJMobile.manUrl('Stock', 'https://www.ptt.cc/man/Stock/DA50/index.html'), 'https://www.ptt.cc/man/Stock/DA50/index.html');
+  var rows = [{ a: { href: '/man/T/D1/index.html', text: '◆ 目錄' } }, { a: null, text: '◇ 空的' }];
+  var doc = { querySelectorAll: function() {
+    return rows.map(function(r) { return { querySelector: function() { return r.a ? { getAttribute: function() { return r.a.href; }, textContent: r.a.text } : null; }, textContent: r.text }; });
+  } };
+  var got = JJMobile.parseMan(doc);
+  assert.strictEqual(got.length, 2);
+  assert.strictEqual(got[0].dir, true);
+  assert.strictEqual(got[1].url, '');
+});
+
 test('live pushes, how they stand after 推文 N: 「● 即時」, 「● 即時・N 秒前」 once the last look is 10 s ago, 「○ 即時推文重試中」 while the BBS fails, nothing when off', function() {
   var now = 1e6;
   assert.strictEqual(JJMobile.liveBadgeText(null, now), '');

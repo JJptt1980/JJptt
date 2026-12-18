@@ -184,7 +184,8 @@ JJMobile.prototype.fillArticle = function(screen, article) {
   // your own push just sent, until www.ptt.cc has it (reloadAfterPost)
   pushList = this.showPendingPush(screen, article, pushList);
 
-  v.appendChild(this.composer(screen));
+  // 精華區 (/man/) articles take no pushes
+  if (!JJMobile.isManUrl(screen.url)) v.appendChild(this.composer(screen));
 
   // 上一篇 / 回列表 / 下一篇 where 設定 → 版面 → 內文 puts them: the top,
   // the bottom, and/or floating on the left or right edge (one hand)

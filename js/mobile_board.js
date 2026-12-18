@@ -411,3 +411,72 @@ JJMobile.prototype.prefetchList = function(screen, from) {
   next();
   if (!down) next();
 };
+
+// ---- 精華區 -------------------------------------------------------------------------
+
+// The board's 精華區 (digest), read from www.ptt.cc's /man/ pages: folders
+// (◆, an index.html) and articles (◇), opened like any other article.
+// A row of it: { title (without ◆ / ◇ / →), url, dir }; no link: an empty
+// slot (title only, greyed).
+JJMobile.manEntry = function(href, text) {
+  var title = String(text || '').replace(/^\s*[◆◇→]?\s*/, '').replace(/\s+$/, '');
+  href = href || '';
+  return { title: title, url: href ? JJMobile.webUrl(href) : '', dir: /\/index\.html$/.test(href) };
+};
+JJMobile.parseMan = function(doc) {
+  var out = [];
+  var nodes = doc.querySelectorAll('.m-ent');
+  for (var i = 0; i < nodes.length; ++i) {
+    var a = nodes[i].querySelector('.title a');
+    var t = a || nodes[i].querySelector('.title') || nodes[i];
+    out.push(JJMobile.manEntry(a ? a.getAttribute('href') : '', t.textContent));
+  }
+  return out;
+};
+JJMobile.isManUrl = function(url) { return /^https?:\/\/www\.ptt\.cc\/man\//.test(url || ''); };
+// The 精華區 page of a board ('' the top), as www.ptt.cc gives it.
+JJMobile.manUrl = function(board, path) {
+  return path || JJMobile.WEB + '/man/' + encodeURIComponent(board) + '/index.html';
+};
+
+JJMobile.prototype.renderMan = function(screen) {
+  var self = this;
+  var el = JJMobile.el;
+  var v = screen.view;
+  screen.title = screen.board + ' · 精華區' + (screen.dirTitle ? ' · ' + screen.dirTitle : '');
+  this.titleEl.textContent = screen.title;
+  this.fitBar();
+  v.innerHTML = '';
+  var wait = this.loading(v);
+  this.listDoc(JJMobile.manUrl(screen.board, screen.path), screen.fresh).then(function(doc) {
+    screen.fresh = false;
+    wait.remove();
+    var items = JJMobile.parseMan(doc);
+    self.loaded(screen, '網頁');
+    var list = el('div', 'jjm-list jjm-articles jjm-man');
+    v.appendChild(list);
+    if (!items.length) { v.appendChild(el('div', 'jjm-more', '這裡是空的')); return; }
+    items.forEach(function(it) {
+      var row = el('button', 'jjm-row jjm-article jjm-man-row' + (it.dir ? ' jjm-man-dir' : ''));
+      row.type = 'button';
+      if (!it.url) row.classList.add('jjm-deleted');
+      row.appendChild(el('div', 'jjm-article-title', (it.dir ? '◆ ' : '') + (it.title || '（空的）')));
+      if (it.url && self.readUrls && self.readUrls[it.url]) row.classList.add('jjm-read');
+      JJMobile.tap(row, function() {
+        if (!it.url) return;
+        if (it.dir) self.open({ type: 'man', board: screen.board, path: it.url, dirTitle: it.title });
+        else {
+          row.classList.add('jjm-read');
+          self.open({ type: 'article', url: it.url, title: screen.board + ' · 精華區' });
+        }
+      });
+      list.appendChild(row);
+    });
+  }).catch(function(err) {
+    wait.remove();
+    self.loaded(screen, '失敗');
+    var e = new Error(err && err.message === i18n('reader_err_notOnWeb') ?
+      '這個看板在 PTT 網頁版沒有精華區' : '精華區暫時讀不到' + (err && err.message ? '（' + err.message + '）' : ''));
+    self.failed(v, e, function() { screen.fresh = true; self.renderMan(screen); });
+  });
+};

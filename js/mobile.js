@@ -582,6 +582,7 @@ JJMobile.prototype.render = function(screen) {
   if (screen.type === 'home') this.renderHome(screen);
   else if (screen.type === 'board') this.renderBoard(screen);
   else if (screen.type === 'article') this.renderArticle(screen);
+  else if (screen.type === 'man') this.renderMan(screen);
   else if (screen.type === 'settings') { this.renderSettings(screen); this.loaded(screen, ''); }
 };
 
@@ -680,6 +681,7 @@ JJMobile.prototype.setBar = function(screen) {
     });
     star.classList.toggle('jjm-on', fav);
     add('search', '搜尋', function() { self.searchSheet(screen); });
+    add('list', '精華區', function() { self.open({ type: 'man', board: screen.board }); });
     add('edit', '發文', function() { self.postSheet(screen); });
     add('reload', '重新整理', function() { self.reload(screen); });
   } else if (screen.type === 'article') {
@@ -688,6 +690,8 @@ JJMobile.prototype.setBar = function(screen) {
     add('bottom', '到最下面推文', function() { self.toComposer(screen); });
     add('textSize', '字的大小', function() { self.fontSheet(); });
     add('reload', '重新整理', function() { self.reload(screen); });
+  } else if (screen.type === 'man') {
+    add('reload', '重新整理', function() { screen.fresh = true; self.renderMan(screen); });
   } else if (screen.type === 'settings') {
     // nothing on the right
   } else {
