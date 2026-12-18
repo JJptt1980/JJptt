@@ -47,10 +47,17 @@ JJMobile.prototype.renderBoard = function(screen) {
   var q = screen.query || '';
   var qLabel = /^author:/.test(q) ? '作者 ' + q.slice(7) : /^recommend:/.test(q) ? JJMobile.pushQueryLabel(q.slice(10)) :
     /^thread:/.test(q) ? '同標題' : q;
-  screen.title = screen.board + (q ? ' · ' + qLabel : '');
+  var ex = screen.exclude || [];
+  screen.title = screen.board + (q ? ' · ' + qLabel : '') + (ex.length ? ' · 不要 ' + ex.join(' ') : '');
   this.titleEl.textContent = screen.title;
   this.fitBar();
   screen.entries = [];
+  screen.excludedN = 0;
+  screen.excludeNote = null;
+  if (ex.length) {
+    screen.excludeNote = el('div', 'jjm-hint jjm-exclude-note', '已排除 0 篇（標題有：' + ex.join('、') + '）');
+    v.appendChild(screen.excludeNote);
+  }
   screen.listNode = el('div', 'jjm-list jjm-articles');
   v.appendChild(screen.listNode);
   var more = el('div', 'jjm-more');
@@ -176,8 +183,32 @@ JJMobile.prototype.hiddenEntry = function(e) {
   return pref.hideBlacklisted ? 'hide' : 'fade';
 };
 
+// 搜尋 → 不要的字: words a title must not have (any case, 全形 or 半形
+// letters and digits alike). Typed with spaces or commas between them.
+JJMobile.splitWords = function(text) {
+  return String(text || '').split(/[\s,，、]+/).filter(Boolean);
+};
+JJMobile.foldText = function(s) {
+  return String(s || '').replace(/[\uff01-\uff5e]/g, function(c) {
+    return String.fromCharCode(c.charCodeAt(0) - 0xfee0);
+  }).replace(/\u3000/g, ' ').toLowerCase();
+};
+JJMobile.excluded = function(title, words) {
+  if (!words || !words.length) return false;
+  var t = JJMobile.foldText(title);
+  return words.some(function(w) { return t.indexOf(JJMobile.foldText(w)) >= 0; });
+};
+// A row left out by 不要的字: counted, and said above the list.
+JJMobile.prototype.excludeEntry = function(screen, e) {
+  if (!screen.exclude || !screen.exclude.length || e.pinned || !JJMobile.excluded(e.title, screen.exclude)) return false;
+  screen.excludedN = (screen.excludedN || 0) + 1;
+  if (screen.excludeNote) screen.excludeNote.textContent = '已排除 ' + screen.excludedN + ' 篇（標題有：' + screen.exclude.join('、') + '）';
+  return true;
+};
+
 JJMobile.prototype.appendEntry = function(screen, e) {
   if (this.hiddenEntry(e) === 'hide') return;
+  if (this.excludeEntry(screen, e)) return;
   screen.entries.push(e);
   screen.listNode.appendChild(this.entryRow(screen, e));
 };
@@ -306,12 +337,19 @@ JJMobile.prototype.searchSheet = function(screen) {
     input.value = String(pushN);
   }
   box.appendChild(input);
+  // 不要的字: titles with any of them left out (also with no other condition)
+  var notInput = el('input', 'jjm-exclude-input');
+  notInput.type = 'search';
+  notInput.placeholder = '不要的字（例如 iPhone 蘋果，空白隔開）';
+  notInput.setAttribute('enterkeyhint', 'search');
+  notInput.value = (screen.exclude || []).join(' ');
+  box.appendChild(notInput);
   // one tap: the usual 推文數 searches (爆 = 100 推, 噓爆 = 噓比推多 100)
   var quick = el('div', 'jjm-chips jjm-quick');
   JJMobile.QUICK_PUSH.forEach(function(qk) {
     var b = JJMobile.button('jjm-chip', qk[2] ? '' : qk[1], function() {
       self.closeSheet();
-      self.open({ type: 'board', board: screen.board, query: 'recommend:' + qk[0] });
+      self.open({ type: 'board', board: screen.board, query: 'recommend:' + qk[0], exclude: JJMobile.splitWords(notInput.value) });
     });
     if (qk[2]) {
       b.appendChild(el('span', qk[3], qk[2]));
@@ -324,9 +362,10 @@ JJMobile.prototype.searchSheet = function(screen) {
   box.addEventListener('submit', function(e) {
     e.preventDefault();
     var q = input.value.trim();
-    if (!q) return;
+    var not = JJMobile.splitWords(notInput.value);
+    if (!q && !not.length) return;
     self.closeSheet();
-    self.open({ type: 'board', board: screen.board, query: kind + q });
+    self.open({ type: 'board', board: screen.board, query: q ? kind + q : '', exclude: not });
   });
   this.showSheet('在 ' + screen.board + ' 搜尋', box);
   setTimeout(function() { input.focus(); }, 50);

@@ -453,7 +453,7 @@ JJMobile.prototype.putOnTop = function(screen, list) {
     if (!n.classList.contains('jjm-pinned')) { before = n; break; }
   }
   list.forEach(function(e, i) {
-    if (self.hiddenEntry(e) === 'hide') return;
+    if (self.hiddenEntry(e) === 'hide' || self.excludeEntry(screen, e)) return;
     screen.entries.splice(firstNormal + i, 0, e);
     var row = self.entryRow(screen, e);
     row.classList.add('jjm-row-live');

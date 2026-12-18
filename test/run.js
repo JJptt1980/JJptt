@@ -3235,6 +3235,23 @@ test('BBS article page: the rows read go past PTT\'s 目前顯示 line on the la
   assert.strictEqual(JJPtt.pageRows(buf, { rowIndexStart: 1, rowIndexEnd: 10, pagePercent: 100 }), 10);
 });
 
+test('搜尋 → 不要的字: split on spaces / commas, any case, 全形 and 半形 alike; rows left out are counted, 置底 never', function() {
+  assert.deepStrictEqual(JJMobile.splitWords(' iPhone, 蘋果，三星、 '), ['iPhone', '蘋果', '三星']);
+  assert.deepStrictEqual(JJMobile.splitWords(''), []);
+  assert.ok(JJMobile.excluded('[問題] IPHONE 16 值得換嗎', ['iphone']));
+  assert.ok(JJMobile.excluded('[心得] ｉＰｈｏｎｅ１６ 開箱', ['iPhone16']), '全形');
+  assert.ok(JJMobile.excluded('[情報] 蘋果新機', ['iPhone', '蘋果']));
+  assert.ok(!JJMobile.excluded('[問題] 安卓手機推薦', ['iPhone', '蘋果']));
+  assert.ok(!JJMobile.excluded('anything', []));
+  var m = Object.create(JJMobile.prototype);
+  var screen = { exclude: ['iPhone'] };
+  assert.strictEqual(m.excludeEntry(screen, { title: '[問題] iPhone 好用嗎' }), true);
+  assert.strictEqual(m.excludeEntry(screen, { title: '[問題] 手機推薦' }), false);
+  assert.strictEqual(m.excludeEntry(screen, { title: '[公告] iPhone 討論集中', pinned: true }), false, '置底 kept');
+  assert.strictEqual(screen.excludedN, 1);
+  assert.strictEqual(m.excludeEntry({}, { title: 'iPhone' }), false, 'no words: nothing left out');
+});
+
 test('精華區: rows from www.ptt.cc /man/ (◆ folder = index.html, ◇ article, → link to a folder, no link = empty slot); the top page of a board', function() {
   var e = JJMobile.manEntry('/man/Stock/DA50/index.html', '◆ STOCK板板規    (STOCK LAW)');
   assert.deepStrictEqual(e, { title: 'STOCK板板規    (STOCK LAW)', url: 'https://www.ptt.cc/man/Stock/DA50/index.html', dir: true });
