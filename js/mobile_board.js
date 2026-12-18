@@ -86,7 +86,7 @@ JJMobile.prototype.renderBoard = function(screen) {
       var page = JJMobile.parseIndex(doc, !screen.query);
       if (page.board && first && !screen.query) {
         screen.board = page.board;
-        screen.title = page.board;
+        screen.title = page.board + ((screen.exclude || []).length ? ' · 不要 ' + screen.exclude.join(' ') : '');
         if (self.stack[self.stack.length - 1] === screen) self.setBar(screen);
       }
       screen.older = page.older;
