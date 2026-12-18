@@ -13,7 +13,6 @@ JJMobile.LIVE_IDLE_MS = 5000;    // not on show (another screen, the app away): 
 JJMobile.LIVE_DRAW_MS = 800;     // new pushes added at most this often (a flood: in batches)
 JJMobile.LIVE_FADE_MAX = 20;     // more at once: no fade-in
 JJMobile.LIVE_FAIL_MAX_MS = 30000;
-JJMobile.LIVE_RELOADS = 2;       // could not line up: read whole at most this often, then stopped
 // 真.事實查核 over thousands of pushes takes a while (罐頭 compares them all:
 // 0.75-1.6 s for 4,000 on the emulator, the screen stuck meanwhile): on a
 // big article it is not done again while pushes stream in -- the new rows
@@ -32,9 +31,11 @@ JJMobile.prototype.liveOn = function(screen) {
 
 JJMobile.prototype.liveStart = function(screen) {
   if (screen.live || !this.liveOn(screen)) return;
-  screen.live = { line: null, article: screen.article, quiet: 0, fails: 0, reloads: 0,
+  screen.live = { line: null, article: screen.article, quiet: 0, fails: 0, gaps: [],
                   timer: null, busy: null, unseen: 0, drawnAt: 0, drawTimer: null, todo: [] };
   this.liveLater(screen, JJMobile.LIVE_WAITS[0]);
+  var self = this, st = screen.live;
+  st.clock = setInterval(function() { if (screen.live === st) self.liveBadge(screen); }, 2000);
 };
 
 JJMobile.prototype.liveStop = function(screen) {
@@ -42,8 +43,10 @@ JJMobile.prototype.liveStop = function(screen) {
   if (!st) return;
   clearTimeout(st.timer);
   clearTimeout(st.drawTimer);
+  clearInterval(st.clock);
   screen.live = null;
   this.liveChip(screen, 0);
+  this.liveBadge(screen);
 };
 
 JJMobile.prototype.liveLater = function(screen, ms) {
@@ -97,24 +100,29 @@ JJMobile.prototype.liveTick = function(screen, mine) {
   st.busy = this.ptt.tailArticle(screen.url, since, enough).then(function(r) {
     if (screen.live !== st || st.article !== article) return false;
     st.fails = 0;
+    st.okAt = Date.now();
     var start = since && r.total >= since ? since : JJMobile.liveAnchor(r.lines, r.first, article.pushes || []);
     var fresh = start === null ? null : JJMobile.livePushes(r.lines, start, r.total);
+    var gap = null;
     if (fresh === null) {
-      // not lined up with what www.ptt.cc gave, or more than a dozen pages
-      // came at once: the article read whole again
-      st.line = null;
-      self.liveReload(screen);
-      return false;
+      // not lined up with what www.ptt.cc gave (it lags hundreds behind on
+      // a busy night, and gives only the first ~1,488 pushes of a long
+      // one), or more than a dozen pages came at once: on from the newest
+      // lines read, the ones in between left out with a way to fill them
+      // in (reading the whole article on the BBS took 100 s on 9,600)
+      fresh = JJMobile.livePushes(r.lines, r.first - 1, r.total);
+      if (fresh === null) { st.line = null; return false; }
+      gap = { at: article.pushes.length, n: since ? JJMobile.liveSkipped(r.lines, since, r.first) : null };
     }
     st.line = r.total;
-    st.reloads = 0;  // lined up again: a later burst may read whole again
     st.quiet = fresh.length ? 0 : st.quiet + 1;
-    self.liveBadge(screen, true);
+    self.liveBadge(screen);
+    if (gap && fresh.length) st.gaps.push(gap);
     if (fresh.length) self.liveAdd(screen, article, fresh);
     return mine ? JJMobile.hasPush(article, mine) : false;
   }, function(err) {
     st.fails++;
-    self.liveBadge(screen, false);
+    self.liveBadge(screen);
     console.log('JJptt 即時推文', err && err.message);
     return false;
   }).then(function(found) {
@@ -251,7 +259,8 @@ JJMobile.prototype.liveDraw = function(screen) {
     var title = v.querySelector('.jjm-section');
     if (title) title.textContent = JJMobile.pushTally(article.pushes);
   }
-  this.liveBadge(screen, true);
+  this.liveGapRows(screen);
+  this.liveBadge(screen);
   if (mine) this.markMine(screen, mine);
   if (atBottom || mine) {
     v.scrollTop = v.scrollHeight;  // (the push box is at the bottom)
@@ -291,52 +300,71 @@ JJMobile.prototype.liveChip = function(screen, n) {
   chip.textContent = '↓ 新推文 ' + n + ' 則';
 };
 
-// Could not line up the BBS with the article: read whole again, at most
-// LIVE_RELOADS times in a row. The first time from www.ptt.cc (quick); after
-// that on the BBS itself -- on a busy night www.ptt.cc lags hundreds of
-// pushes behind (12/16, Stock chat: stuck 213 behind for 10 minutes), so
-// what it gives never lines up with the BBS and live pushes used to stop
-// there without a word. Stopped: a chip says so and starts it again.
-JJMobile.prototype.liveReload = function(screen) {
-  var self = this, st = screen.live;
-  if (!st) return;
-  if (++st.reloads > JJMobile.LIVE_RELOADS) {
-    console.log('JJptt 即時推文：對不上，這篇先停');
-    this.liveStop(screen);
-    this.liveStopped(screen);
-    return;
-  }
-  delete this.articles[screen.url];
-  var reader = this.app.reader, got;
-  if (st.reloads > 1 && reader.termDoc) {
-    got = reader.termDoc(screen.url, null, {}).then(function(doc) {
-      return reader.articleFromDoc(doc, screen.url);
+// Pushes left out between lines `since` and `first` (more came than
+// TAIL_PAGES pages): the push lines are not read, so the lines (one push
+// each, now and then an 編輯 line).
+JJMobile.liveSkipped = function(lines, since, first) {
+  return Math.max(0, first - since - 1);
+};
+
+// 「中間略過 N 則推文・點這裡補上」 where live pushes jumped ahead: a row in
+// the pushes, before the first push read after the jump.
+JJMobile.prototype.liveGapRows = function(screen) {
+  var self = this, st = screen.live, v = screen.view;
+  var list = v && v.querySelector && v.querySelector('.jjm-pushes');
+  if (!st || !list) return;
+  st.gaps.forEach(function(g) {
+    if (g.row && g.row.parentNode === list) return;
+    if (g.row) { list.insertBefore(g.row, self.liveRowAt(list, list.querySelectorAll('.jjm-push'), g.at)); return; }  // drawn again
+    var label = '中間略過' + (g.n ? ' ' + g.n + ' 則' : '一段') + '推文・點這裡補上';
+    g.row = JJMobile.button('jjm-live-gap', label, function() {
+      if (g.filling) return;
+      g.filling = true;
+      g.row.textContent = '補上中…（推文很多時要一兩分鐘，即時推文照常）';
+      self.liveFill(screen).then(null, function() {
+        g.filling = false;
+        g.row.textContent = '補不上，等一下再點一次';
+      });
     });
-  } else {
-    var url = screen.url + (screen.url.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now();
-    got = reader.fetchArticle(url);
+    // before the first push after the jump: the (count of) rows drawn for
+    // the pushes before it, folded runs being one row
+    var rows = list.querySelectorAll('.jjm-push:not(.jjm-push-mine)');
+    var before = g.at === 0 ? list.firstChild : self.liveRowAt(list, rows, g.at);
+    list.insertBefore(g.row, before || null);
+  });
+};
+
+// The row of push i (its data-i, as pushInfo marks them), or the first after it.
+JJMobile.prototype.liveRowAt = function(list, rows, i) {
+  for (var k = 0; k < rows.length; ++k) {
+    var n = Number(rows[k].getAttribute('data-i'));
+    if (isNaN(n) || n < i) continue;
+    var r = rows[k];
+    while (r.parentNode && r.parentNode !== list) r = r.parentNode;  // in a folded run
+    return r.parentNode === list ? r : null;
   }
-  got.then(function(article) {
+  return null;
+};
+
+// The left-out pushes filled in: the article read whole on the BBS (www.ptt.cc
+// lags, or stops at ~1,488 pushes), drawn again; live pushes line up with it.
+JJMobile.prototype.liveFill = function(screen) {
+  var self = this;
+  var reader = this.app.reader;
+  var got = reader.termDoc ? reader.termDoc(screen.url, null, {}).then(function(doc) {
+    return reader.articleFromDoc(doc, screen.url);
+  }) : reader.fetchArticle(screen.url + (screen.url.indexOf('?') < 0 ? '?' : '&') + '_=' + Date.now());
+  return got.then(function(article) {
     article.url = screen.url;
     self.articles[screen.url] = { promise: Promise.resolve(article), at: Date.now(), done: true };
-    if (screen.live !== st || self.stack.indexOf(screen) < 0) return;
+    if (self.stack.indexOf(screen) < 0) return;
     var v = screen.view, top = v.scrollTop, atBottom = JJMobile.liveNearBottom(v);
+    if (screen.live) { screen.live.gaps = []; screen.live.line = null; }
+    screen.article = article;
     self.redrawArticle(screen, article);
     if (atBottom) v.scrollTop = v.scrollHeight;
     else v.scrollTop = top;
-  }, function() {});
-};
-
-// Live pushes gave up on this article: said on screen, with a way back.
-JJMobile.prototype.liveStopped = function(screen) {
-  var self = this, v = screen.view;
-  this.liveBadge(screen, false);
-  if (!v || !v.appendChild || v.querySelector('.jjm-live-stopped')) return;
-  var chip = JJMobile.button('jjm-live-chip jjm-live-stopped', '即時推文停了・點這裡重新接上', function() {
-    chip.remove();
-    self.liveStart(screen);
   });
-  v.appendChild(chip);
 };
 
 // ---- the board's list: 推文數 from the BBS -----------------------------------------
@@ -437,13 +465,27 @@ JJMobile.prototype.putOnTop = function(screen, list) {
   });
 };
 
-// 「● 即時」 after 推文 N while the BBS is adding pushes as they come.
-JJMobile.prototype.liveBadge = function(screen, on) {
+// After 推文 N, how live pushes stand: 「● 即時」 while the BBS answers
+// (「● 即時・N 秒前」 once the last look is a while ago: the phone was
+// away, PTT slow), 「○ 即時推文重試中」 while it fails, nothing when off.
+// on: true (looked just now), false (a look failed), null (the clock).
+JJMobile.LIVE_STALE_MS = 10000;
+JJMobile.liveBadgeText = function(st, now) {
+  if (!st) return '';
+  if (st.fails) return '○ 即時推文重試中';
+  if (!st.okAt) return '';
+  var age = Math.round((now - st.okAt) / 1000);
+  return age * 1000 < JJMobile.LIVE_STALE_MS ? '● 即時' : '● 即時・' + age + ' 秒前';
+};
+JJMobile.prototype.liveBadge = function(screen) {
   var title = screen.view && screen.view.querySelector && screen.view.querySelector('.jjm-section');
   if (!title) return;
+  var text = JJMobile.liveBadgeText(screen.live, Date.now());
   var dot = title.querySelector('.jjm-live-dot');
-  if (on && !dot) title.appendChild(JJMobile.el('span', 'jjm-live-dot', '● 即時'));
-  if (!on && dot) dot.remove();
+  if (!text) { if (dot) dot.remove(); return; }
+  if (!dot) { dot = JJMobile.el('span', 'jjm-live-dot', ''); title.appendChild(dot); }
+  if (dot.textContent !== text) dot.textContent = text;
+  dot.classList.toggle('jjm-live-off', text.charAt(0) !== '●' || text.length > 4);
 };
 
 // ---- the connection -----------------------------------------------------------------

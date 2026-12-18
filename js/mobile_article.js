@@ -895,6 +895,7 @@ JJMobile.prototype.pushInfo = function(article, fact, from) {
     var faded = black || !!(pref && pref.fadesNoted && pref.fadesNoted(id));
     var row = el('div', 'jjm-push' + (faded ? ' jjm-faded' : ''));
     if (level) row.setAttribute('data-level', level);
+    row.setAttribute('data-i', i);  // (live pushes: where a jump left some out)
     var head = el('div', 'jjm-push-head');
     var tagCls = p.tag === '推' ? 'up' : p.tag === '噓' ? 'down' : 'arrow';
     head.appendChild(el('span', 'jjm-push-tag jjm-push-' + tagCls, p.tag === '→' ? '→' : p.tag));

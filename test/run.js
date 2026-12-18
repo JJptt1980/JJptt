@@ -3221,7 +3221,7 @@ function liveScreen(bbs, webPushes) {
   m.drawn = 0;
   m.liveDraw = function() { m.drawn++; screen.live.todo = []; };
   m.reloads = 0;
-  m.liveReload = function(sc) { m.reloads++; sc.article = { pushes: bbs.pushes(), body: null }; };
+  m.liveFill = function(sc) { m.reloads++; return JJMobile.prototype.liveFill.call(m, sc); };
   return { m: m, screen: screen };
 }
 
@@ -3233,6 +3233,15 @@ test('BBS article page: the rows read go past PTT\'s 目前顯示 line on the la
   assert.strictEqual(JJPtt.pageRows(buf, { rowIndexStart: 1, rowIndexEnd: 10, pagePercent: 40 }), 10, 'not the last page: as PTT says');
   rows[11] = ''; rows[10] = '';
   assert.strictEqual(JJPtt.pageRows(buf, { rowIndexStart: 1, rowIndexEnd: 10, pagePercent: 100 }), 10);
+});
+
+test('live pushes, how they stand after 推文 N: 「● 即時」, 「● 即時・N 秒前」 once the last look is 10 s ago, 「○ 即時推文重試中」 while the BBS fails, nothing when off', function() {
+  var now = 1e6;
+  assert.strictEqual(JJMobile.liveBadgeText(null, now), '');
+  assert.strictEqual(JJMobile.liveBadgeText({ fails: 0 }, now), '', 'not looked yet');
+  assert.strictEqual(JJMobile.liveBadgeText({ fails: 0, okAt: now - 3000 }, now), '● 即時');
+  assert.strictEqual(JJMobile.liveBadgeText({ fails: 0, okAt: now - 25000 }, now), '● 即時・25 秒前');
+  assert.strictEqual(JJMobile.liveBadgeText({ fails: 2, okAt: now - 3000 }, now), '○ 即時推文重試中');
 });
 
 test('live pushes: the last push from www.ptt.cc found on the BBS (with the two before it), or the 文章網址 line with no pushes yet', function() {
@@ -3315,80 +3324,66 @@ testAsync('live pushes, election night: 50 pushes a second for a minute, looked 
   for (var i = 0; i < want.length; ++i) {
     assert.strictEqual(got[i].id + got[i].content + got[i].time, want[i].id + want[i].content + want[i].time, 'push ' + i);
   }
-  assert.strictEqual(t.m.reloads, 0, 'never read whole again');
+  assert.strictEqual(t.screen.live.gaps.length, 0, 'never jumped');
   assert.strictEqual(bbs.looks, 20);
 });
 
-testAsync('live pushes: more than a dozen pages at once (the app away a while): the article read whole again, then on from there; cannot line up at all: stopped after 2 tries', async function() {
+testAsync('live pushes: more than a dozen pages at once (the app away a while): on from the newest, the ones in between left out (「中間略過 N 則」), never read whole by itself; none missed after it', async function() {
   var bbs = new FakeBbsArticle(10);
   var t = liveScreen(bbs, bbs.pushes());
   t.m.liveStart(t.screen);
   await t.m.liveTick(t.screen);
   assert.strictEqual(t.screen.live.line, bbs.lines.length);
+  var before = t.screen.article.pushes.length, line0 = t.screen.live.line;
   for (var k = 0; k < 23 * 13; ++k) bbs.add();
   await t.m.liveTick(t.screen);
-  assert.strictEqual(t.m.reloads, 1);
+  assert.strictEqual(t.m.reloads, 0, 'not read whole');
+  var gaps = t.screen.live.gaps;
+  assert.strictEqual(gaps.length, 1);
+  assert.strictEqual(gaps[0].at, before);
+  var r = bbs.snap(line0);
+  assert.strictEqual(gaps[0].n, r.first - line0 - 1);
+  assert.ok(gaps[0].n > 0);
+  var got = t.screen.article.pushes, want = bbs.pushes();
+  assert.strictEqual(got[got.length - 1].content, want[want.length - 1].content, 'up to the newest');
   bbs.add('newone', '來了');
   await t.m.liveTick(t.screen);
-  var got = t.screen.article.pushes;
-  assert.strictEqual(got.length, bbs.pushes().length);
+  got = t.screen.article.pushes;
   assert.strictEqual(got[got.length - 1].id, 'newone');
-  // never lines up: the real liveReload gives up after LIVE_RELOADS
-  var bbs2 = new FakeBbsArticle(30);
-  var t2 = liveScreen(bbs2, [{ tag: '推', id: 'ghost', content: '不在 BBS 上', time: '01/01 00:00' }]);
-  var fetched = 0;
-  t2.m.liveReload = JJMobile.prototype.liveReload;
-  t2.m.app.reader.fetchArticle = function() { fetched++; return Promise.resolve({ pushes: [{ tag: '推', id: 'ghost', content: 'x', time: '01/01 00:00' }], body: null }); };
-  t2.m.redrawArticle = function(sc, a) { sc.article = a; };
-  t2.screen.view = { scrollTop: 0, scrollHeight: 0, clientHeight: 0, querySelector: function() { return null; } };
-  t2.m.liveStart(t2.screen);
-  for (var j = 0; j < 4; ++j) { await t2.m.liveTick(t2.screen); await new Promise(function(r) { setTimeout(r, 0); }); }
-  assert.strictEqual(fetched, 2);
-  assert.strictEqual(t2.screen.live, null, 'stopped');
+  assert.strictEqual(got[got.length - 2].content, want[want.length - 1].content, 'none missed after the jump');
 });
 
-testAsync('live pushes: www.ptt.cc far behind (Stock chat 12/16: 213 pushes) -- read whole again from www.ptt.cc once, then on the BBS; lined up again resets the count; given up: a chip says so and starts it again', async function() {
-  var bbs = new FakeBbsArticle(30);
-  var t = liveScreen(bbs, [{ tag: '推', id: 'ghost', content: '不在 BBS 上', time: '01/01 00:00' }]);
-  var web = 0, term = 0, stale = { pushes: [{ tag: '推', id: 'ghost', content: 'x', time: '01/01 00:00' }], body: null };
-  t.m.liveReload = JJMobile.prototype.liveReload;
-  t.m.app.reader.fetchArticle = function() { web++; return Promise.resolve(stale); };
-  t.m.app.reader.termDoc = function() { term++; return Promise.resolve({}); };
-  t.m.app.reader.articleFromDoc = function() { return { pushes: bbs.pushes(), body: null }; };
-  t.m.redrawArticle = function(sc, a) { sc.article = a; };
-  t.screen.view = { scrollTop: 0, scrollHeight: 0, clientHeight: 0, querySelector: function() { return null; } };
+testAsync('live pushes: www.ptt.cc far behind or cut at ~1,488 (Stock chat 12/16: 1,488 there, 9,635 on the BBS) -- on from the newest at once (it used to read 9,600 whole, 100 s), the gap can be filled in on the BBS', async function() {
+  var bbs = new FakeBbsArticle(400);
+  var web = bbs.pushes().slice(0, 30);  // www.ptt.cc stops far up
+  var t = liveScreen(bbs, web);
   t.m.liveStart(t.screen);
-  for (var j = 0; j < 4; ++j) { await t.m.liveTick(t.screen); await new Promise(function(r) { setTimeout(r, 0); }); }
-  assert.strictEqual(web, 1, 'www.ptt.cc once');
-  assert.strictEqual(term, 1, 'then the BBS');
+  await t.m.liveTick(t.screen);
+  assert.strictEqual(t.m.reloads, 0);
   assert.ok(t.screen.live, 'still live');
-  assert.strictEqual(t.screen.live.reloads, 0, 'lined up: count reset');
+  assert.strictEqual(t.screen.live.gaps.length, 1);
+  assert.strictEqual(t.screen.live.gaps[0].n, null, 'how many left out: not known');
+  var got = t.screen.article.pushes, want = bbs.pushes();
+  assert.strictEqual(got[got.length - 1].content, want[want.length - 1].content);
+  assert.ok(got.length < want.length, 'the middle left out');
   bbs.add('newone', '來了');
   await t.m.liveTick(t.screen);
+  assert.strictEqual(t.screen.live.gaps.length, 1, 'lined up after the jump: no new gap');
   assert.strictEqual(t.screen.article.pushes[t.screen.article.pushes.length - 1].id, 'newone');
-  // never lines up: stopped, and said so
-  var bbs2 = new FakeBbsArticle(30);
-  var t2 = liveScreen(bbs2, stale.pushes);
-  t2.m.liveReload = JJMobile.prototype.liveReload;
-  t2.m.app.reader.fetchArticle = function() { return Promise.resolve(stale); };
-  t2.m.app.reader.termDoc = function() { return Promise.resolve({}); };
-  t2.m.app.reader.articleFromDoc = function() { return stale; };
-  t2.m.redrawArticle = function(sc, a) { sc.article = a; };
-  var added = [];
-  t2.screen.view = { scrollTop: 0, scrollHeight: 0, clientHeight: 0, querySelector: function() { return null; },
-                     appendChild: function(c) { added.push(c); } };
-  var made = [];
-  var oldButton = JJMobile.button;
-  JJMobile.button = function(cls, text, fn) { var b = { cls: cls, text: text, click: fn, remove: function() {} }; made.push(b); return b; };
-  try {
-    t2.m.liveStart(t2.screen);
-    for (var k = 0; k < 4; ++k) { await t2.m.liveTick(t2.screen); await new Promise(function(r) { setTimeout(r, 0); }); }
-  } finally { JJMobile.button = oldButton; }
-  assert.strictEqual(t2.screen.live, null, 'stopped');
-  assert.strictEqual(added.length, 1);
-  assert.ok(/即時推文停了/.test(added[0].text));
-  added[0].click();
-  assert.ok(t2.screen.live, 'started again');
+  // filled in: the article read whole on the BBS, drawn again, lines up
+  var term = 0;
+  t.m.app.reader.termDoc = function() { term++; return Promise.resolve({}); };
+  t.m.app.reader.articleFromDoc = function() { return { pushes: bbs.pushes(), body: null }; };
+  t.m.redrawArticle = function() {};
+  t.screen.view = { scrollTop: 0, scrollHeight: 0, clientHeight: 0, querySelector: function() { return null; } };
+  await t.m.liveFill(t.screen);
+  assert.strictEqual(term, 1);
+  assert.strictEqual(t.screen.article.pushes.length, bbs.pushes().length, 'all of them');
+  assert.strictEqual(t.screen.live.gaps.length, 0);
+  bbs.add('after', '補完後');
+  await t.m.liveTick(t.screen);
+  assert.strictEqual(t.screen.live.gaps.length, 0);
+  assert.strictEqual(t.screen.article.pushes.length, bbs.pushes().length);
 });
 
 testAsync('live pushes: one\'s own push is found on the BBS right after it is sent (no waiting for www.ptt.cc); not logged in or 即時推文 off: no BBS', async function() {
