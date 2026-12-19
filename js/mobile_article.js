@@ -186,6 +186,9 @@ JJMobile.prototype.fillArticle = function(screen, article) {
   acts.appendChild(JJMobile.iconButton('jjm-btn jjm-btn-quiet', 'external', '在瀏覽器開啟', function() {
     window.open(PttReader.articleUrl(screen.url || article.url), '_blank');
   }));
+  if (this.isMine(article) && !JJMobile.isManUrl(screen.url)) {
+    acts.appendChild(JJMobile.button('jjm-btn jjm-btn-quiet', '刪除這篇…', function() { self.deleteSheet(screen); }));
+  }
   }
   body.parentNode.insertBefore(acts, body.nextSibling);
   reader.loadPreviews(v);
@@ -986,6 +989,14 @@ JJMobile.prototype.userSheet = function(id, screen) {
   var lid = String(id).toLowerCase();
   var el = JJMobile.el;
   var box = el('div', 'jjm-sheet-list');
+  box.appendChild(JJMobile.button('jjm-sheet-item', '看名片（上次上站、文章數…）', function() {
+    self.closeSheet();
+    self.cardSheet(id);
+  }));
+  box.appendChild(JJMobile.button('jjm-sheet-item', '寄信給 ' + id, function() {
+    self.closeSheet();
+    self.mailSheet({ to: id });
+  }));
   var item = function(text, fn) {
     box.appendChild(JJMobile.button('jjm-sheet-item', text, function() {
       self.closeSheet();
@@ -1082,4 +1093,71 @@ JJMobile.prototype.fontSheet = function() {
     wrap.appendChild(box);
   });
   this.showSheet('字的大小', wrap);
+};
+
+// ---- 名片, 刪文 ----------------------------------------------------------------------
+
+// The article is the logged-in account's own (its 作者 line's ID).
+JJMobile.prototype.isMine = function(article) {
+  var me = String((this.ptt && this.ptt.user) || '').toLowerCase();
+  var by = String((article && article.meta && article.meta['作者']) || '').split(/\s/)[0].toLowerCase();
+  return !!me && by === me;
+};
+
+// PTT's card of `id` (查詢網友), read on the BBS.
+JJMobile.prototype.cardSheet = function(id) {
+  var self = this;
+  var el = JJMobile.el;
+  var start = function() {
+    var box = el('div', 'jjm-sheet-list jjm-card');
+    var wait = self.loading(box, '查詢中…（從 PTT 的 BBS 讀，要幾秒）');
+    self.showSheet(id + ' 的名片', box);
+    self.ptt.queryUser(id).then(function(card) {
+      wait.remove();
+      card.forEach(function(f) {
+        var row = el('div', 'jjm-card-row');
+        row.appendChild(el('span', 'jjm-card-key', f.key));
+        row.appendChild(el('span', 'jjm-card-value', f.value || '—'));
+        box.appendChild(row);
+      });
+      box.appendChild(JJMobile.button('jjm-sheet-item', '寄信給 ' + id, function() {
+        self.closeSheet();
+        self.mailSheet({ to: id });
+      }));
+    }).catch(function(err) {
+      wait.remove();
+      self.failed(box, err, function() { self.closeSheet(); self.cardSheet(id); });
+    });
+  };
+  if (this.ptt.state === 'in' || this.ptt.user) start();
+  else this.accountSheet(start);
+};
+
+// 刪除這篇: asked once more, then on the BBS; back to the list, read again.
+JJMobile.prototype.deleteSheet = function(screen) {
+  var self = this;
+  var el = JJMobile.el;
+  var box = el('div', 'jjm-sheet-list');
+  var title = (screen.article && screen.article.meta['標題']) || '';
+  box.appendChild(el('div', 'jjm-hint', '刪除後 PTT 上會變成「(本文已被刪除)」，不能復原。'));
+  var err = el('div', 'jjm-form-error');
+  var go = JJMobile.button('jjm-btn jjm-btn-main jjm-btn-danger', '確定刪除', function() {
+    go.disabled = true;
+    go.textContent = '刪除中…';
+    self.ptt.deleteArticle(PttReader.articleUrl(screen.article.url || screen.url)).then(function() {
+      self.closeSheet();
+      if (self.app.showToast) self.app.showToast('已刪除', 2000);
+      var list = self.boardScreenFor(screen);
+      if (self.stack[self.stack.length - 1] === screen) self.back();
+      if (list) self.reload(list);
+    }).catch(function(e) {
+      go.disabled = false;
+      go.textContent = '確定刪除';
+      self.failureNote(err, e.message);
+    });
+  });
+  box.appendChild(go);
+  box.appendChild(err);
+  box.appendChild(JJMobile.button('jjm-sheet-item', '取消', function() { self.closeSheet(); }));
+  this.showSheet('刪除：' + title, box);
 };

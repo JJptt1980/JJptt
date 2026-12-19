@@ -2067,3 +2067,88 @@ JJPtt.prototype.sendMail = function(to, title, text) {
     });
   });
 };
+
+// ---- 名片 (查詢網友) ----------------------------------------------------------------------
+// Main menu → (T)alk → (Q)uery → the ID: PTT's card, 《key》value pairs.
+
+JJPtt.TALK_MENU = /查詢網友|\(Q\)uery/;
+JJPtt.CARD_ASK = /使用者代號|查詢誰|請輸入.{0,6}(代號|帳號|ID)/;
+JJPtt.NO_USER = /無此使用者|沒有這個人|查無此人|找不到這個使用者/;
+
+// "《ＩＤ暱稱》abc (nick)   《經濟狀況》家境小康" -> [{ key: 'ＩＤ暱稱', value: 'abc (nick)' }, …]
+JJPtt.parseCard = function(text) {
+  var out = [], re = /《\s*([^》]+?)\s*》([^《\n]*)/g, m;
+  while ((m = re.exec(String(text || '')))) {
+    var key = m[1].replace(/\s+/g, '');
+    if (key) out.push({ key: key, value: m[2].replace(/\s+$/, '').replace(/^\s+/, '') });
+  }
+  return out;
+};
+
+JJPtt.prototype.queryUser = function(id) {
+  var self = this;
+  id = String(id || '').trim();
+  if (!/^[A-Za-z][\w\-\.]{0,15}$/.test(id)) return Promise.reject(new Error('這不是 PTT 帳號'));
+  return this.run(function() {
+    var before;
+    return self.ensureIn().then(function() {
+      return self.toMenu();
+    }).then(function() {
+      return self.menuStep('t', /主功能表/, { talk: JJPtt.TALK_MENU }, '進休閒聊天');
+    }).then(function() {
+      return self.menuStep('q', JJPtt.TALK_MENU, { ask: JJPtt.CARD_ASK }, '查詢網友');
+    }).then(function() {
+      before = self.screen();
+      self.send(id + '\r');
+      return self.wait({ none: JJPtt.NO_USER, card: /《/ }, 8000, before, '查名片');
+    }).then(function(k) {
+      if (k === 'none') {
+        if (/按任意鍵|請按任意鍵/.test(self.screen())) self.send(' ');
+        throw new Error('沒有這個帳號：' + id);
+      }
+      return self.settle(before, 800);  // the rest of the card
+    }).then(function() {
+      var card = JJPtt.parseCard(self.screen());
+      if (/按任意鍵|請按任意鍵/.test(self.screen())) self.send(' ');
+      if (!card.length) throw new Error('讀不到名片，請再試一次');
+      return card;
+    });
+  });
+};
+
+// ---- 刪文 (delete one's own article) ---------------------------------------------------------
+// To the article in its board's list (toArticle: the cursor checked on it),
+// d, PTT asks to be sure: y. Only an article of one's own: the app shows the
+// button only then, and PTT refuses others' (said so here).
+
+JJPtt.DEL_ASK = /刪除.{0,10}\(Y\/N\)|確定.{0,6}刪除|要刪除/;
+JJPtt.DEL_NO = /無法刪除|不能刪除|沒有權限|權限不足|您不能/;
+
+JJPtt.prototype.deleteArticle = function(url) {
+  var self = this;
+  return this.run(function() {
+    return self.ensureIn().then(function() {
+      return self.toArticle(url);
+    }).then(function() {
+      var before = self.screen();
+      self.send('d');
+      return self.wait({ no: JJPtt.DEL_NO, ask: JJPtt.DEL_ASK }, 8000, before, '刪除文章');
+    }).then(function(k) {
+      if (k === 'no') {
+        if (/按任意鍵|請按任意鍵/.test(self.screen())) self.send(' ');
+        throw new Error('PTT 不讓刪這篇（只能刪自己的文章）');
+      }
+      var before = self.screen();
+      self.send('y\r');
+      return self.settle(before, 2000);
+    }).then(function() {
+      if (/按任意鍵|請按任意鍵/.test(self.screen())) {
+        var prev = self.screen();
+        self.send(' ');
+        return self.settle(prev, 1500);
+      }
+    }).then(function() {
+      self.hereUrl = null;
+    });
+  });
+};

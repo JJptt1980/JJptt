@@ -2202,3 +2202,8 @@ body.jj-mobile .jjm-load-time.jjm-slow { color: var(--warn); }
 .jjm-license { white-space: pre-wrap; font-size: var(--f-xs); line-height: 1.5; color: var(--sub); padding-bottom: 8px; }
 /* 信箱: an unread letter in bold */
 .jjm .jjm-mail-row.jjm-unread .jjm-article-title { font-weight: 700; }
+/* 名片 */
+.jjm .jjm-card-row { display: flex; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line); font-size: var(--f-sm); }
+.jjm .jjm-card-key { flex: 0 0 6.5em; color: var(--sub); }
+.jjm .jjm-card-value { flex: 1; word-break: break-all; }
+.jjm .jjm-btn-danger { background: var(--warn); }

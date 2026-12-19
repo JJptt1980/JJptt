@@ -1605,6 +1605,77 @@ testAsync('寄信: checks before going to PTT -- an ID, a title, some text', asy
   await assert.rejects(f.ptt.sendMail('friend', 't', '  '), /沒有內容/);
 });
 
+// ---- 名片 / 刪文 ----
+var CARD_SCREEN = '《ＩＤ暱稱》friend (朋友)                     《經濟狀況》家境小康\n' +
+  '《登入次數》1234 次 (同天內只計一次)          《有效文章》56 篇 (退:0)\n' +
+  '《目前動態》不在站上                          《私人信箱》最近無新信件\n' +
+  '《上次上站》12/18/2026 10:00:00 Fri           《上次故鄉》1.2.3.4\n' +
+  '                    請按任意鍵繼續';
+
+test('名片: 《key》value pairs, two to a line, spaces trimmed', function() {
+  var card = JJPtt.parseCard(CARD_SCREEN);
+  sameJson(card.slice(0, 3), [{ key: 'ＩＤ暱稱', value: 'friend (朋友)' }, { key: '經濟狀況', value: '家境小康' },
+                              { key: '登入次數', value: '1234 次 (同天內只計一次)' }]);
+  assert.strictEqual(card.length, 8);
+  sameJson(JJPtt.parseCard('沒有名片'), []);
+});
+
+function talkScript() {
+  var s = LOGIN.slice(0, 6);
+  s[4] = ['【主功能表】 批踢踢實業坊\n      (T)alk         【 休閒聊天區 】', { 't': 6 }];
+  s.push(['【 休閒聊天 】\n      (Q)uery        查詢網友', { 'q': 7, '\x1b[D': 4 }]);   // 6
+  s.push(['請輸入使用者代號:', { 'friend\r': 8, 'nobody\r': 9 }]);                 // 7
+  s.push([CARD_SCREEN, { ' ': 6 }]);                                               // 8
+  s.push(['請輸入使用者代號: nobody\n無此使用者', {}]);                             // 9
+  return s;
+}
+
+testAsync('名片: main menu → t → q, the ID, the card read, any key', async function() {
+  var f = fakePtt(talkScript());
+  await f.ptt.login('tester', 'right');
+  f.typed.length = 0;
+  var card = await f.ptt.queryUser('friend');
+  assert.strictEqual(card[0].value, 'friend (朋友)');
+  sameJson(f.typed, ['t', 'q', 'friend\r', ' ']);
+});
+
+testAsync('名片: no such ID says so; not an ID is not sent at all', async function() {
+  var f = fakePtt(talkScript());
+  await f.ptt.login('tester', 'right');
+  await assert.rejects(f.ptt.queryUser('nobody'), /沒有這個帳號：nobody/);
+  await assert.rejects(f.ptt.queryUser('中文'), /不是 PTT 帳號/);
+});
+
+testAsync('刪文: to the article, d, PTT asks to be sure: y, any key', async function() {
+  var s = boardScript({ 'd': 11 });
+  s.push(['請確定刪除(Y/N)?[N]', { 'y\r': 12 }]);   // 11
+  s.push(['請按任意鍵繼續', { ' ': 8 }]);            // 12
+  var f = fakePtt(s);
+  await f.ptt.login('tester', 'right');
+  f.typed.length = 0;
+  await f.ptt.deleteArticle('https://www.ptt.cc/bbs/Test/M.1451110159.A.379.html');
+  sameJson(f.typed.slice(-3), ['d', 'y\r', ' ']);
+});
+
+testAsync('刪文: someone else\'s article -- PTT refuses, said so, never a y', async function() {
+  var s = boardScript({ 'd': 11 });
+  s.push(['您不能刪除別人的文章，請按任意鍵繼續', { ' ': 8 }]);   // 11
+  var f = fakePtt(s);
+  await f.ptt.login('tester', 'right');
+  f.typed.length = 0;
+  await assert.rejects(f.ptt.deleteArticle('https://www.ptt.cc/bbs/Test/M.1451110159.A.379.html'), /只能刪自己的文章/);
+  assert.ok(f.typed.indexOf('y\r') < 0);
+});
+
+test('刪除這篇 shows only under one\'s own article (any case of the ID)', function() {
+  var m = Object.create(JJMobile.prototype);
+  m.ptt = { user: 'Tester' };
+  assert.ok(m.isMine({ meta: { '作者': 'tester (測試)' } }));
+  assert.ok(!m.isMine({ meta: { '作者': 'other (別人)' } }));
+  m.ptt = { user: '' };
+  assert.ok(!m.isMine({ meta: { '作者': ' (空)' } }), 'not logged in: never');
+});
+
 testAsync('我的最愛: main menu, f, two pages, stops at the last one', async function() {
   var head = '【 我 的 最愛 】\n   編號   看 板   類別   轉信  中   文   敘   述\n';
   var page1 = head + [1, 2].map(function(i) { return '   ' + i + ' ˇBoard' + i + '      綜合 ◎[標題' + i + ']  中文' ; }).join('\n');
