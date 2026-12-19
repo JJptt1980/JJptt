@@ -583,6 +583,7 @@ JJMobile.prototype.render = function(screen) {
   else if (screen.type === 'board') this.renderBoard(screen);
   else if (screen.type === 'article') this.renderArticle(screen);
   else if (screen.type === 'man') this.renderMan(screen);
+  else if (screen.type === 'mail') this.renderMail(screen);
   else if (screen.type === 'settings') { this.renderSettings(screen); this.loaded(screen, ''); }
 };
 
@@ -685,13 +686,17 @@ JJMobile.prototype.setBar = function(screen) {
     add('edit', '發文', function() { self.postSheet(screen); });
     add('reload', '重新整理', function() { self.reload(screen); });
   } else if (screen.type === 'article') {
-    add('link', '複製這篇的網址', function() { self.copyArticleUrl(screen); });
+    var letter = JJPtt.isMailUrl(screen.url);
+    if (!letter) add('link', '複製這篇的網址', function() { self.copyArticleUrl(screen); });
     add('top', '回到頂部', function() { if (screen.view) screen.view.scrollTo({ top: 0, behavior: 'smooth' }); });
-    add('bottom', '到最下面推文', function() { self.toComposer(screen); });
+    if (!letter) add('bottom', '到最下面推文', function() { self.toComposer(screen); });
     add('textSize', '字的大小', function() { self.fontSheet(); });
     add('reload', '重新整理', function() { self.reload(screen); });
   } else if (screen.type === 'man') {
     add('reload', '重新整理', function() { screen.fresh = true; self.renderMan(screen); });
+  } else if (screen.type === 'mail') {
+    add('edit', '寫信', function() { self.mailSheet({}); });
+    add('reload', '重新整理', function() { self.renderMail(screen); });
   } else if (screen.type === 'settings') {
     // nothing on the right
   } else {

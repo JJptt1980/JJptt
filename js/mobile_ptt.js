@@ -1872,3 +1872,198 @@ JJPtt.headlessApp = function(main) {
   };
   return h;
 };
+
+// ---- 信箱 (mail) ----------------------------------------------------------------------------
+// Read on the BBS only (www.ptt.cc has no mail). Addresses, like the others
+// above (PttReader.termDoc):
+//   jjterm:mail/<before>       the mail list, letters numbered below <before> (0: the newest)
+//   jjterm:mailart/<number>    letter <number> (#from/title after it: checked on opening)
+// Main menu → (M)ail → (R)ead: a menu letter may only move the cursor
+// there, → then goes in (as with 我的最愛).
+
+JJPtt.MAIL_MENU = /讀我的信箱|站內寄信|\(S\)end|\(R\)ead/;
+JJPtt.MAIL_LIST = /信\s*件\s*標\s*題|\[R\]\s*回信|鴻雁往返/;
+JJPtt.MAIL_EMPTY = /沒有.{0,4}信件|沒有新信件|您沒有信|信箱.{0,4}空/;
+JJPtt.isMailUrl = function(url) { return /^jjterm:mail/.test(String(url || '')); };
+JJPtt.mailUrl = function(before) { return JJPtt.TERM + 'mail/' + (before || 0); };
+
+// A row of the mail list: "     3 + 12/18 SYSOP        ◇ [公告] title" ->
+// { num, unread, date, author, title }; R: is a reply, 轉 forwarded.
+JJPtt.parseMailRow = function(row) {
+  var m = /^[>●\s]?\s*(\d+)\s+([+NmMsSD*!=~xX])?\s*(\d{1,2}\/\s?\d{1,2})\s+([A-Za-z][\w\-\.]{0,15})\s+(◇|R:|轉|□)?\s*(.*)$/.exec(String(row || ''));
+  if (!m) return null;
+  var title = m[6].replace(/\s+$/, '');
+  if (m[5] === 'R:') title = 'Re: ' + title;
+  else if (m[5] === '轉') title = 'Fw: ' + title;
+  return { num: +m[1], unread: m[2] === '+' || m[2] === 'N', date: m[3].replace(/\s/g, ''), author: m[4], title: title };
+};
+
+// The mail list as a page like a board's (JJMobile.parseIndex reads it);
+// an unread letter has 「新」 where a board has its 推文數.
+JJPtt.mailHtml = function(rows, older) {
+  var esc = JJPtt.esc;
+  var h = ['<div id="topbar"><a class="board">信箱</a></div><div class="btn-group-paging">'];
+  if (older) h.push('<a class="btn" href="' + esc(older) + '">‹ 上頁</a>');
+  h.push('</div><div class="r-list-container">');
+  rows.forEach(function(r) {
+    h.push('<div class="r-ent"><div class="nrec">' + (r.unread ? '新' : '') + '</div><div class="title"><a href="' +
+      esc(JJPtt.TERM + 'mailart/' + r.num + JJPtt.wantHash(r)) + '">' + esc(r.title) +
+      '</a></div><div class="meta"><div class="author">' + esc(r.author) + '</div><div class="date">' + esc(r.date) + '</div></div></div>');
+  });
+  h.push('</div>');
+  return h.join('');
+};
+
+// One step into a menu: `key`, then → when the letter only moved the
+// cursor (the screen still `at`). Resolves with the key of `want` that showed.
+JJPtt.prototype.menuStep = function(key, at, want, label) {
+  var self = this;
+  var before = this.screen();
+  return this.sendSync(key, 2500).then(function() {
+    var s = self.screen();
+    for (var k in want) if (want[k].test(s) && !at.test(s)) return k;
+    if (!at.test(s)) return self.wait(want, 4000, before, label);
+    self.send('\x1b[C');
+    return self.wait(want, 8000, before, label);
+  });
+};
+
+// Into the mail list (from wherever the connection is). 'empty': no letters.
+JJPtt.prototype.toMailList = function() {
+  var self = this;
+  if (JJPtt.MAIL_LIST.test(this.screen()) && !JJPtt.MAIL_MENU.test(this.screen())) return Promise.resolve('list');
+  return this.toMenu().then(function() {
+    return self.menuStep('m', /主功能表/, { menu: JJPtt.MAIL_MENU }, '進信箱');
+  }).then(function() {
+    return self.menuStep('r', JJPtt.MAIL_MENU, { list: JJPtt.MAIL_LIST, empty: JJPtt.MAIL_EMPTY }, '讀信件列表');
+  }).then(function(k) {
+    if (k === 'empty' && /按任意鍵|請按任意鍵/.test(self.screen())) self.send(' ');
+    return k;
+  });
+};
+
+JJPtt.prototype.mailRows = function(before) {
+  var buf = this.app.buf, rows = [];
+  for (var r = 1; r < (buf.rows || 24) - 1; ++r) {
+    var a = JJPtt.parseMailRow(buf.getRowText(r, 0, buf.cols));
+    if (a && a.num && !(before && a.num >= before)) rows.push(a);
+  }
+  return rows;
+};
+
+JJPtt.prototype.mailCursorRow = function() {
+  var buf = this.app.buf;
+  for (var r = 1; r < (buf.rows || 24) - 1; ++r) {
+    var text = buf.getRowText(r, 0, buf.cols);
+    if (/^[>●]/.test(text)) return JJPtt.parseMailRow(text);
+  }
+  return null;
+};
+
+// A page of the mail list (letters numbered below `before`, 0 the newest).
+JJPtt.prototype.mailPage = function(before) {
+  var self = this;
+  return this.run(function() {
+    return self.ensureIn().then(function() {
+      return self.toMailList();
+    }).then(function(k) {
+      if (k === 'empty') return JJPtt.mailHtml([], '');
+      return self.sendSync(before > 1 ? String(before - 1) + '\r' : '\x1b[4~', 2000).then(function() {
+        var rows = self.mailRows(before), low = 0;
+        rows.forEach(function(a) { if (!low || a.num < low) low = a.num; });
+        rows.reverse();  // the newest first
+        return JJPtt.mailHtml(rows, low > 1 ? JJPtt.mailUrl(low) : '');
+      });
+    });
+  });
+};
+
+// Letter `num`, every page of it; want ({ author, title }, from the list)
+// has to be the one under the cursor -- new mail moves the numbers.
+JJPtt.prototype.mailArticle = function(num, want) {
+  var self = this;
+  return this.run(function() {
+    return self.ensureIn().then(function() {
+      return self.toMailList();
+    }).then(function(k) {
+      if (k === 'empty') throw new Error('信箱裡沒有信');
+      return self.sendSync(num + '\r', 2000);
+    }).then(function() {
+      var here = self.mailCursorRow();
+      if (!here || here.num !== num) throw new Error('找不到第 ' + num + ' 封信，請重新整理信箱');
+      if (want && want.author && String(here.author).toLowerCase() !== String(want.author).toLowerCase()) {
+        throw new Error('信箱的信變了，請重新整理信箱');
+      }
+      return self.readHere();
+    }).then(function(lines) {
+      return { url: JJPtt.TERM + 'mailart/' + num, html: JJPtt.articleHtml(lines) };
+    });
+  });
+};
+
+// After Ctrl-X in the editor of a letter: save (send), no copy kept for
+// oneself (自存底稿), past the signature and any-key screens.
+JJPtt.prototype.saveMail = function() {
+  var self = this;
+  this.send('\x18');
+  return this.wait({ save: /檔案處理|\(S\)存檔|\(S\)/ }, 8000, undefined, '存檔').then(function() {
+    self.send('s\r');
+    return self.answerUntil({
+      none: /無此使用者|查無此人|沒有這個人|錯誤的使用者/,
+      no: /權限不足|無法寄信|不能寄信|信箱已滿/,
+      draft: /自存底稿|存底稿/,
+      done: /順利寄出|信件已寄出|寄信成功/,
+      sign: /請選擇簽名檔/,
+      hurdle: /按任意鍵|請按任意鍵/,
+      back: JJPtt.MAIL_MENU
+    }, function(k) {
+      if (k === 'none') throw new Error('沒有這個帳號');
+      if (k === 'no') throw new Error('現在不能寄信（' + self.lastLine().replace(/\s+/g, ' ').slice(0, 30) + '）');
+      if (k === 'draft') return 'n\r';
+      if (k === 'done' || k === 'back') {
+        if (/按任意鍵|請按任意鍵/.test(self.screen())) self.send(' ');
+        return null;
+      }
+      return k === 'sign' ? '0\r' : ' ';
+    }, 20000, '不確定有沒有寄出去，請到信箱看看');
+  });
+};
+
+// 站內寄信: to a PTT ID, a title, the text.
+JJPtt.prototype.sendMail = function(to, title, text) {
+  var self = this;
+  var lines = String(text || '').replace(/\r/g, '').split('\n');
+  to = String(to || '').trim();
+  title = String(title || '').trim();
+  if (!/^[A-Za-z][\w\-\.]{0,15}$/.test(to)) return Promise.reject(new Error('收信人要填 PTT 帳號'));
+  if (!title) return Promise.reject(new Error('請輸入標題'));
+  if (!String(text || '').trim()) return Promise.reject(new Error('沒有內容'));
+  return this.run(function() {
+    return self.ensureIn().then(function() {
+      return self.toMenu();
+    }).then(function() {
+      return self.menuStep('m', /主功能表/, { menu: JJPtt.MAIL_MENU }, '進信箱');
+    }).then(function() {
+      return self.menuStep('s', JJPtt.MAIL_MENU, { to: /收信人|使用者代號|寄給誰|請輸入.*(帳號|代號|ID)/ }, '寄信');
+    }).then(function() {
+      self.type(to + '\r');
+      return self.answerUntil({
+        none: /無此使用者|查無此人|沒有這個人|錯誤的使用者/,
+        title: /主\s*題[:：]|標\s*題[:：]/,
+        editor: JJPtt.EDITOR
+      }, function(k) {
+        if (k === 'none') throw new Error('沒有這個帳號：' + to);
+        if (k === 'editor') return null;
+        return title + '\r';
+      }, 15000, 'PTT 沒有開啟寫信畫面');
+    }).then(function() {
+      lines.forEach(function(line, i) {
+        if (line) self.type(line);
+        if (i < lines.length - 1) self.send('\r');
+      });
+      return JJPtt.sleep(300);
+    }).then(function() {
+      return self.saveMail();
+    });
+  });
+};

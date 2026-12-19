@@ -166,6 +166,13 @@ JJMobile.prototype.fillArticle = function(screen, article) {
   if (!pushList) v.appendChild(body);
   // under the text: ask AI about the whole article, open it in the browser
   var acts = el('div', 'jjm-artacts');
+  var isMail = JJPtt.isMailUrl(screen.url);
+  if (isMail) {
+    var from = screen.mailFrom || String(article.meta['作者'] || '').split(/\s/)[0];
+    acts.appendChild(JJMobile.iconButton('jjm-btn jjm-btn-main', 'edit', '回信', function() {
+      self.mailSheet({ to: from, title: JJMobile.reTitle(screen.mailTitle || article.meta['標題']) });
+    }));
+  } else {
   acts.appendChild(JJMobile.iconButton('jjm-btn jjm-btn-quiet', 'ai', '問 AI：這篇是不是事實？', function() {
     self.app.askAi(JJMobile.articleForAi(article));
   }));
@@ -179,13 +186,14 @@ JJMobile.prototype.fillArticle = function(screen, article) {
   acts.appendChild(JJMobile.iconButton('jjm-btn jjm-btn-quiet', 'external', '在瀏覽器開啟', function() {
     window.open(PttReader.articleUrl(screen.url || article.url), '_blank');
   }));
+  }
   body.parentNode.insertBefore(acts, body.nextSibling);
   reader.loadPreviews(v);
   // your own push just sent, until www.ptt.cc has it (reloadAfterPost)
   pushList = this.showPendingPush(screen, article, pushList);
 
   // 精華區 (/man/) articles take no pushes
-  if (!JJMobile.isManUrl(screen.url)) v.appendChild(this.composer(screen));
+  if (!JJMobile.isManUrl(screen.url) && !isMail) v.appendChild(this.composer(screen));
 
   // 上一篇 / 回列表 / 下一篇 where 設定 → 版面 → 內文 puts them: the top,
   // the bottom, and/or floating on the left or right edge (one hand)
@@ -288,6 +296,10 @@ JJMobile.prototype.composer = function(screen) {
   // a quiet button like the rest (not a blue link, the only one in the app)
   var reply = JJMobile.iconButton('jjm-btn jjm-btn-quiet', 'edit', '回文到看板…', function() { self.replySheet(screen); });
   box.appendChild(reply);
+  box.appendChild(JJMobile.iconButton('jjm-btn jjm-btn-quiet', 'edit', '寄信給作者…', function() {
+    var a = screen.article || { meta: {} };
+    self.mailSheet({ to: String(a.meta['作者'] || '').split(/\s/)[0], title: JJMobile.reTitle(a.meta['標題']) });
+  }));
   var fail = el('div', 'jjm-form-error');
   box.appendChild(fail);
 

@@ -1520,6 +1520,91 @@ test('我的最愛 rows: folders 「目錄 □」 skipped; full titles cut befor
   assert.strictEqual(t('     5 ˇC_Chat      閒談 ◎[希洽] 孤獨搖滾劇場版 2027上映    爆!daniel0527…'), '[希洽] 孤獨搖滾劇場版 2027上映');
   assert.strictEqual(JJPtt.parseBoardRow('    13   JOJO        日本 ◎SBR動畫版網飛熱烈放送中          wxes50608').name, 'JOJO');
 });
+// ---- 信箱 (mail) ----
+var MAIL_MAIN = '【主功能表】 批踢踢實業坊\n      (M)ail         【 私人信件區 】';
+var MAIL_MENU_SCREEN = '【 電子郵件 】\n      (R)ead         讀我的信箱\n      (S)end         站內寄信';
+var MAIL_LIST_SCREEN = '【 郵件選單 】\n  編號   日 期 作 者          信  件  標  題\n' +
+  '     1   12/17 friend       ◇ 舊的信\n' +
+  '>    2 + 12/18 SYSOP        R: [公告] 新的信';
+
+test('信箱 rows: number, unread (+), date, from, title (R: -> Re:, 轉 -> Fw:); other lines are not letters', function() {
+  sameJson(JJPtt.parseMailRow('     1   12/17 friend       ◇ 舊的信'),
+           { num: 1, unread: false, date: '12/17', author: 'friend', title: '舊的信' });
+  sameJson(JJPtt.parseMailRow('>    2 + 12/18 SYSOP        R: [公告] 新的信'),
+           { num: 2, unread: true, date: '12/18', author: 'SYSOP', title: 'Re: [公告] 新的信' });
+  assert.strictEqual(JJPtt.parseMailRow('    13 M  1/05 abc.d        轉 好文分享').title, 'Fw: 好文分享');
+  assert.strictEqual(JJPtt.parseMailRow('  編號   日 期 作 者          信  件  標  題'), null);
+  assert.strictEqual(JJPtt.parseMailRow(''), null);
+  assert.ok(JJPtt.isMailUrl('jjterm:mail/0') && JJPtt.isMailUrl('jjterm:mailart/3#a/b'));
+  assert.ok(!JJPtt.isMailUrl('jjterm:art/Test/3'));
+  assert.strictEqual(JJMobile.reTitle('Re: Re: 你好'), 'Re: 你好');
+  assert.strictEqual(JJMobile.reTitle('你好'), 'Re: 你好');
+});
+
+function mailScript() {
+  var s = LOGIN.slice(0, 6);
+  s[4] = [MAIL_MAIN, { 'm': 6 }];
+  s.push([MAIL_MAIN.replace('      (M)ail', '    > (M)ail'), { '\x1b[C': 7 }]);  // 6: m only moved the cursor
+  s.push([MAIL_MENU_SCREEN, { 'r': 8, 's': 9, '\x1b[D': 4 }]);                      // 7
+  s.push([MAIL_LIST_SCREEN, { '\x1b[4~': 8, '\x1b[D': 7, '1\r': 10, '2\r': 8 }]);   // 8
+  return s;
+}
+
+testAsync('信箱: main menu → m (→ when it only moved the cursor) → r, the newest page; newest letter first, 新 on unread ones', async function() {
+  var f = fakePtt(mailScript());
+  await f.ptt.login('tester', 'right');
+  f.typed.length = 0;
+  var html = await f.ptt.mailPage(0);
+  sameJson(f.typed, ['m', '\x1b[C', 'r', '\x1b[4~']);
+  assert.ok(html.indexOf('jjterm:mailart/2#SYSOP/') > 0, 'links open the letter, checked by its sender');
+  assert.ok(html.indexOf('新') > 0);
+  assert.ok(html.indexOf('mailart/2') < html.indexOf('mailart/1'), 'newest first');
+  assert.ok(html.indexOf('上頁') < 0, 'letter 1 on screen: no older page');
+});
+
+testAsync('信箱 empty: PTT says there is no mail -> an empty list, not an error', async function() {
+  var s = mailScript();
+  s[7] = [MAIL_MENU_SCREEN, { 'r': 8 }];
+  s[8] = ['您沒有信件\n請按任意鍵繼續', { ' ': 7 }];
+  var f = fakePtt(s);
+  await f.ptt.login('tester', 'right');
+  var html = await f.ptt.mailPage(0);
+  assert.ok(html.indexOf('r-ent') < 0);
+});
+
+testAsync('信箱: opening a letter whose number now has another sender (new mail came) says so instead of showing the wrong one', async function() {
+  var s = mailScript();
+  s.push([MAIL_LIST_SCREEN.replace('>    2', '     2').replace('     1   12/17', '>    1   12/17'), {}]);  // 9 (unused)
+  s.push([MAIL_LIST_SCREEN.replace('>    2', '     2').replace('     1   12/17', '>    1   12/17'), {}]);  // 10: cursor on 1
+  var f = fakePtt(s);
+  await f.ptt.login('tester', 'right');
+  await assert.rejects(f.ptt.mailArticle(1, { author: 'SYSOP', title: '新的信' }), /信箱的信變了/);
+});
+
+testAsync('寄信: (S)end, the ID, the title (typed as Big5), the text, Ctrl-X, save, no copy kept (自存底稿 n), any key', async function() {
+  var s = mailScript();
+  s[9] = ['收信人：', { 'friend\r': 10 }];                                  // 9
+  s[10] = ['主題：', { '問候\r': 11 }];                                    // 10
+  s.push(['編輯文章  (^X/^Q)離開', { '\x18': 12 }]);                        // 11: the editor (lines typed are lost: fine)
+  s.push(['檔案處理: (S)存檔 (A)放棄 (E)繼續編輯', { 's\r': 13 }]);          // 12
+  s.push(['已順利寄出，是否自存底稿(Y/N)？[N]', { 'n\r': 14 }]);             // 13
+  s.push(['請按任意鍵繼續', { ' ': 7 }]);                                   // 14
+  var f = fakePtt(s);
+  await f.ptt.login('tester', 'right');
+  f.typed.length = 0;
+  await f.ptt.sendMail('friend', '問候', '你好\n第二行');
+  assert.deepStrictEqual(f.typed.slice(0, 5), ['m', '\x1b[C', 's', 'friend\r', '問候\r']);
+  assert.ok(f.typed.indexOf('\x18') > 0);
+  assert.deepStrictEqual(f.typed.slice(-3), ['s\r', 'n\r', ' ']);
+});
+
+testAsync('寄信: checks before going to PTT -- an ID, a title, some text', async function() {
+  var f = fakePtt(mailScript());
+  await assert.rejects(f.ptt.sendMail('中文', 't', 'x'), /PTT 帳號/);
+  await assert.rejects(f.ptt.sendMail('friend', ' ', 'x'), /標題/);
+  await assert.rejects(f.ptt.sendMail('friend', 't', '  '), /沒有內容/);
+});
+
 testAsync('我的最愛: main menu, f, two pages, stops at the last one', async function() {
   var head = '【 我 的 最愛 】\n   編號   看 板   類別   轉信  中   文   敘   述\n';
   var page1 = head + [1, 2].map(function(i) { return '   ' + i + ' ˇBoard' + i + '      綜合 ◎[標題' + i + ']  中文' ; }).join('\n');

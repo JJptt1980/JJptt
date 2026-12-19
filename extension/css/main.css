@@ -2200,3 +2200,5 @@ body.jj-mobile .jjm-load-time {
 }
 body.jj-mobile .jjm-load-time.jjm-slow { color: var(--warn); }
 .jjm-license { white-space: pre-wrap; font-size: var(--f-xs); line-height: 1.5; color: var(--sub); padding-bottom: 8px; }
+/* 信箱: an unread letter in bold */
+.jjm .jjm-mail-row.jjm-unread .jjm-article-title { font-weight: 700; }

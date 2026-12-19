@@ -10,6 +10,10 @@ JJMobile.prototype.accountSheet = function(then) {
   if (ptt.state === 'in') {
     var box = el('div', 'jjm-sheet-list');
     box.appendChild(el('div', 'jjm-hint', '已登入，可以推文、回文、發文。'));
+    box.appendChild(JJMobile.button('jjm-sheet-item', '信箱', function() {
+      self.closeSheet();
+      self.openMail();
+    }));
     box.appendChild(JJMobile.button('jjm-sheet-item', '登出', function() {
       ptt.logout();
       var pref = self.app.pref;
@@ -342,4 +346,120 @@ JJMobile.prototype.boardRow = function(name, title, users) {
   row.appendChild(main);
   if (users) row.appendChild(el('div', 'jjm-badge', users));
   return JJMobile.tap(row, function() { self.open({ type: 'board', board: name, boardTitle: title }); });
+};
+
+// ---- 信箱 (mail) ----------------------------------------------------------------------
+// The mail list and letters are read on the BBS (JJPtt.mailPage /
+// mailArticle; www.ptt.cc has no mail); a letter opens in the article screen
+// (no push box there: 回信 instead).
+
+JJMobile.prototype.openMail = function() {
+  var self = this;
+  var go = function() { self.open({ type: 'mail', before: 0 }); };
+  if (this.ptt.state === 'in' || this.ptt.user) go();
+  else this.accountSheet(go);
+};
+
+JJMobile.prototype.renderMail = function(screen) {
+  var self = this;
+  var el = JJMobile.el;
+  var v = screen.view;
+  screen.title = '信箱';
+  this.titleEl.textContent = screen.title;
+  this.fitBar();
+  v.innerHTML = '';
+  var list = el('div', 'jjm-list jjm-articles jjm-mail');
+  v.appendChild(list);
+  var more = function(url) {
+    var wait = self.loading(v, '讀取信箱…（從 PTT 的 BBS 讀，要幾秒）');
+    self.app.reader.fetchDoc(url).then(function(doc) {
+      wait.remove();
+      var page = JJMobile.parseIndex(doc, false);
+      self.loaded(screen, 'BBS');
+      if (!page.entries.length && !list.children.length) {
+        v.appendChild(el('div', 'jjm-more', '信箱裡沒有信'));
+        return;
+      }
+      page.entries.forEach(function(e) { list.appendChild(self.mailRow(e)); });
+      if (page.older) {
+        var b = JJMobile.button('jjm-more', '更早的信', function() { b.remove(); more(page.older); });
+        v.appendChild(b);
+      }
+    }).catch(function(err) {
+      wait.remove();
+      self.loaded(screen, '失敗');
+      self.failed(v, new Error('信箱暫時讀不到' + (err && err.message ? '（' + err.message + '）' : '')), function() { self.renderMail(screen); });
+    });
+  };
+  more(JJPtt.mailUrl(screen.before || 0));
+};
+
+JJMobile.prototype.mailRow = function(e) {
+  var self = this;
+  var el = JJMobile.el;
+  var row = el('button', 'jjm-row jjm-article jjm-mail-row' + (e.nrec ? ' jjm-unread' : ''));
+  row.type = 'button';
+  row.appendChild(el('div', 'jjm-article-title', (e.nrec ? '● ' : '') + (e.title || '（沒有標題）')));
+  row.appendChild(el('div', 'jjm-article-meta', e.author + '　' + e.date));
+  JJMobile.tap(row, function() {
+    row.classList.remove('jjm-unread');
+    self.open({ type: 'article', url: e.url, title: '信箱', mailFrom: e.author, mailTitle: e.title });
+  });
+  return row;
+};
+
+// 寫信 / 回信: opts { to, title } filled in beforehand.
+JJMobile.prototype.mailSheet = function(opts) {
+  var self = this;
+  var el = JJMobile.el;
+  opts = opts || {};
+  var start = function() {
+    var form = el('form', 'jjm-sheet-form');
+    var to = el('input');
+    to.type = 'text';
+    to.placeholder = '收信人（PTT 帳號）';
+    to.setAttribute('autocapitalize', 'off');
+    to.setAttribute('autocorrect', 'off');
+    to.value = opts.to || '';
+    form.appendChild(to);
+    var title = el('input');
+    title.type = 'text';
+    title.placeholder = '標題';
+    title.value = opts.title || '';
+    form.appendChild(title);
+    var area = el('textarea');
+    area.rows = 8;
+    area.placeholder = '信的內容';
+    form.appendChild(area);
+    var err = el('div', 'jjm-form-error');
+    form.appendChild(err);
+    var go = el('button', 'jjm-btn jjm-btn-main', '寄出');
+    form.appendChild(go);
+    form.addEventListener('submit', function(e) {
+      e.preventDefault();
+      err.textContent = '';
+      if (!to.value.trim()) { err.textContent = '請輸入收信人'; return; }
+      if (!title.value.trim()) { err.textContent = '請輸入標題'; return; }
+      if (!area.value.trim()) { err.textContent = '請輸入內容'; return; }
+      go.disabled = true;
+      go.textContent = '寄信中…';
+      self.ptt.sendMail(to.value, title.value, area.value).then(function() {
+        self.closeSheet();
+        if (self.app.showToast) self.app.showToast('信已寄出', 2000);
+      }).catch(function(e2) {
+        go.disabled = false;
+        go.textContent = '寄出';
+        self.failureNote(err, e2.message);
+      });
+    });
+    self.showSheet(opts.to ? '寄信給 ' + opts.to : '寫信', form);
+    setTimeout(function() { (to.value ? (title.value ? area : title) : to).focus(); }, 50);
+  };
+  if (this.ptt.state === 'in' || this.ptt.user) start();
+  else this.accountSheet(start);
+};
+
+// "Re: " once, not "Re: Re: ".
+JJMobile.reTitle = function(t) {
+  return 'Re: ' + String(t || '').replace(/^\s*((Re|Fw):\s*)+/i, '');
 };
