@@ -1056,6 +1056,20 @@ testAsync('resume: the connection dropped while away -> logged in again', async 
   assert.deepStrictEqual(f.typed, ['tester\r', 'right\r', 'n\r', ' ']);
   assert.strictEqual(f.ptt.state, 'in');
 });
+testAsync('recover (a job failed): PTT answers Ctrl-L -> stays in, nothing closed', async function() {
+  var f = await loggedIn(true);
+  assert.strictEqual(await f.ptt.recover(), false);
+  assert.deepStrictEqual(f.typed, ['\x0c']);
+  assert.strictEqual(f.ptt.state, 'in');
+});
+testAsync('recover (a job failed): the line went quiet without dropping -> closed, and the next job logs in again', async function() {
+  var f = await loggedIn(false);
+  assert.strictEqual(await f.ptt.recover(), true);
+  assert.strictEqual(f.ptt.state, 'off');
+  await f.ptt.ensureIn();
+  assert.deepStrictEqual(f.typed, ['\x0c', 'tester\r', 'right\r', 'n\r', ' ']);
+  assert.strictEqual(f.ptt.state, 'in');
+});
 testAsync('resume: not logged in -> nothing', async function() {
   var f = fakePtt(LOGIN.slice());
   await f.ptt.resume(10 * 60000);
@@ -3371,6 +3385,24 @@ testAsync('live pushes, election night: 50 pushes a second for a minute, looked 
   }
   assert.strictEqual(t.screen.live.gaps.length, 0, 'never jumped');
   assert.strictEqual(bbs.looks, 20);
+});
+
+testAsync('live pushes: the BBS failing twice in a row has the line checked (JJPtt.recover) -- once per failure from then, never on the first; back to normal once a look works', async function() {
+  var bbs = new FakeBbsArticle(10);
+  var t = liveScreen(bbs, bbs.pushes());
+  var checks = 0, down = true;
+  t.m.ptt.tailArticle = function(u, since, enough) { return down ? Promise.reject(new Error('timeout')) : bbs.tail(since, enough); };
+  t.m.ptt.recover = function() { checks++; return Promise.resolve(true); };
+  t.m.liveStart(t.screen);
+  await t.m.liveTick(t.screen);
+  assert.strictEqual(checks, 0, 'one failure: not yet');
+  await t.m.liveTick(t.screen);
+  assert.strictEqual(checks, 1);
+  assert.strictEqual(JJMobile.liveBadgeText(t.screen.live, Date.now()), '○ 即時推文重試中');
+  down = false;
+  await t.m.liveTick(t.screen);
+  assert.strictEqual(t.screen.live.fails, 0);
+  assert.strictEqual(checks, 1);
 });
 
 testAsync('live pushes: more than a dozen pages at once (the app away a while): on from the newest, the ones in between left out (「中間略過 N 則」), never read whole by itself; none missed after it', async function() {

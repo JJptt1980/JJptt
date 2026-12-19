@@ -125,7 +125,8 @@ JJMobile.prototype.liveTick = function(screen, mine) {
     st.fails++;
     self.liveBadge(screen);
     console.log('JJptt 即時推文', err && err.message);
-    return false;
+    if (st.fails < JJMobile.LIVE_PROBE_FAILS || !self.ptt.recover) return false;
+    return self.ptt.recover().then(function() { return false; }, function() { return false; });
   }).then(function(found) {
     st.busy = null;
     if (screen.live === st) self.liveLater(screen, self.liveWait(screen));
@@ -471,6 +472,7 @@ JJMobile.prototype.putOnTop = function(screen, list) {
 // away, PTT slow), 「○ 即時推文重試中」 while it fails, nothing when off.
 // on: true (looked just now), false (a look failed), null (the clock).
 JJMobile.LIVE_STALE_MS = 10000;
+JJMobile.LIVE_PROBE_FAILS = 2;  // failed looks in a row before the BBS line is checked (JJPtt.recover)
 JJMobile.liveBadgeText = function(st, now) {
   if (!st) return '';
   if (st.fails) return '○ 即時推文重試中';

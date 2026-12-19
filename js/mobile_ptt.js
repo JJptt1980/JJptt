@@ -502,6 +502,24 @@ JJPtt.prototype.resume = function(awayMs) {
   });
 };
 
+// A job failed (live pushes: twice in a row): the connection may have gone
+// quiet without dropping (the phone changed networks, PTT cut the line), and
+// then every look waits out its time for nothing. Probed; if dead, closed, so
+// the next job logs in again. Resolves true when it was dead.
+JJPtt.prototype.recover = function() {
+  var self = this;
+  if (!this.user) return Promise.resolve(false);
+  return this.run(function() {
+    if (!(self.state === 'in' && self.connected())) return false;
+    return self.alive().then(function(ok) {
+      if (ok) return false;
+      self.disconnect();
+      self.setState('off');
+      return true;
+    });
+  }, true);
+};
+
 // Logged in again if the connection dropped (the phone slept...).
 JJPtt.prototype.ensureIn = function() {
   if (this.state === 'in' && this.connected()) return Promise.resolve();
