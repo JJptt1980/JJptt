@@ -3405,6 +3405,30 @@ test('BBS article page: the rows read go past PTT\'s 目前顯示 line on the la
   assert.strictEqual(JJPtt.pageRows(buf, { rowIndexStart: 1, rowIndexEnd: 10, pagePercent: 100 }), 10);
 });
 
+test('搜尋 conditions: title words are one condition (www.ptt.cc looks for them together), 作者 / 推文數 each their own; one more replaces the same kind', function() {
+  sameJson(JJMobile.queryParts('盤後 閒聊 author:abc recommend:100').map(function(p) { return p.label; }), ['盤後 閒聊', '作者 abc', '爆文']);
+  sameJson(JJMobile.queryParts('thread:[閒聊] x').map(function(p) { return p.label; }), ['同標題']);
+  sameJson(JJMobile.queryParts(''), []);
+  assert.strictEqual(JJMobile.queryLabel('新聞 recommend:50'), '新聞 · 推 ≥ 50');
+  assert.strictEqual(JJMobile.addCondition('新聞', 'recommend:50'), '新聞 recommend:50');
+  assert.strictEqual(JJMobile.addCondition('新聞 recommend:50', 'recommend:100'), '新聞 recommend:100', 'a second 推文數 replaces');
+  assert.strictEqual(JJMobile.addCondition('新聞 author:abc', '閒聊'), 'author:abc 閒聊', 'a second title replaces');
+  assert.strictEqual(JJMobile.addCondition('thread:x', 'author:abc'), 'author:abc', '同標題 is not added to');
+  assert.strictEqual(JJMobile.addCondition('新聞', ''), '新聞', 'nothing added: as it was');
+});
+
+test('搜尋紀錄: newest first, the same search once, at most 20; per board, any case', function() {
+  var list = [];
+  for (var i = 0; i < 25; ++i) list = JJMobile.rememberSearch(list, { board: 'Stock', query: 'q' + i, exclude: [] });
+  assert.strictEqual(list.length, 20);
+  assert.strictEqual(list[0].query, 'q24');
+  list = JJMobile.rememberSearch(list, { board: 'stock', query: 'q10', exclude: [] });
+  assert.strictEqual(list[0].query, 'q10');
+  assert.strictEqual(list.filter(function(x) { return x.query === 'q10'; }).length, 1);
+  assert.strictEqual(JJMobile.searchLabel({ query: '手機', exclude: ['iPhone'] }), '手機 · 不要 iPhone');
+  assert.strictEqual(JJMobile.searchLabel({ query: '', exclude: ['Re'] }), '不要 Re');
+});
+
 test('搜尋 → 不要的字: split on spaces / commas, any case, 全形 and 半形 alike; rows left out are counted, 置底 never', function() {
   assert.deepStrictEqual(JJMobile.splitWords(' iPhone, 蘋果，三星、 '), ['iPhone', '蘋果', '三星']);
   assert.deepStrictEqual(JJMobile.splitWords(''), []);

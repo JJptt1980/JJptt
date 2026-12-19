@@ -45,8 +45,7 @@ JJMobile.prototype.renderBoard = function(screen) {
   var el = JJMobile.el;
   var v = screen.view;
   var q = screen.query || '';
-  var qLabel = /^author:/.test(q) ? '作者 ' + q.slice(7) : /^recommend:/.test(q) ? JJMobile.pushQueryLabel(q.slice(10)) :
-    /^thread:/.test(q) ? '同標題' : q;
+  var qLabel = JJMobile.queryLabel(q);
   var ex = screen.exclude || [];
   screen.title = screen.board + (q ? ' · ' + qLabel : '') + (ex.length ? ' · 不要 ' + ex.join(' ') : '');
   this.titleEl.textContent = screen.title;
@@ -54,6 +53,7 @@ JJMobile.prototype.renderBoard = function(screen) {
   screen.entries = [];
   screen.excludedN = 0;
   screen.excludeNote = null;
+  if (q || ex.length) v.appendChild(this.conditionChips(screen));
   if (ex.length) {
     screen.excludeNote = el('div', 'jjm-hint jjm-exclude-note', '已排除 0 篇（標題有：' + ex.join('、') + '）');
     v.appendChild(screen.excludeNote);
@@ -306,6 +306,18 @@ JJMobile.prototype.searchSheet = function(screen) {
   var self = this;
   var el = JJMobile.el;
   var box = el('form', 'jjm-sheet-form');
+  var recent = this.recentSearches(screen.board);
+  if (recent.length) {
+    var rbox = el('div', 'jjm-chips jjm-recent');
+    rbox.appendChild(el('span', 'jjm-chips-label', '最近：'));
+    recent.forEach(function(r) {
+      rbox.appendChild(JJMobile.button('jjm-chip', JJMobile.searchLabel(r), function() {
+        self.closeSheet();
+        self.openSearch(r.board, r.query, r.exclude);
+      }));
+    });
+    box.appendChild(rbox);
+  }
   var kinds = [['', '標題'], ['author:', '作者'], ['recommend:', '推文數 ≥']];
   // 設定 → 搜尋: open on 推文數 with the usual number filled in
   var pv = (this.app.pref && this.app.pref.values) || {};
@@ -344,12 +356,24 @@ JJMobile.prototype.searchSheet = function(screen) {
   notInput.setAttribute('enterkeyhint', 'search');
   notInput.value = (screen.exclude || []).join(' ');
   box.appendChild(notInput);
+  // already a search here: the new condition added to it (off: a new search)
+  var stack = null;
+  if (screen.query && !/^thread:/.test(screen.query)) {
+    var sl = el('label', 'jjm-check');
+    stack = el('input');
+    stack.type = 'checkbox';
+    stack.checked = true;
+    sl.appendChild(stack);
+    sl.appendChild(document.createTextNode(' 在目前的結果裡再加條件（' + JJMobile.queryLabel(screen.query) + '）'));
+    box.appendChild(sl);
+  }
+  var withCond = function(cond) { return stack && stack.checked ? JJMobile.addCondition(screen.query, cond) : cond; };
   // one tap: the usual 推文數 searches (爆 = 100 推, 噓爆 = 噓比推多 100)
   var quick = el('div', 'jjm-chips jjm-quick');
   JJMobile.QUICK_PUSH.forEach(function(qk) {
     var b = JJMobile.button('jjm-chip', qk[2] ? '' : qk[1], function() {
       self.closeSheet();
-      self.open({ type: 'board', board: screen.board, query: 'recommend:' + qk[0], exclude: JJMobile.splitWords(notInput.value) });
+      self.openSearch(screen.board, withCond('recommend:' + qk[0]), JJMobile.splitWords(notInput.value));
     });
     if (qk[2]) {
       b.appendChild(el('span', qk[3], qk[2]));
@@ -365,7 +389,7 @@ JJMobile.prototype.searchSheet = function(screen) {
     var not = JJMobile.splitWords(notInput.value);
     if (!q && !not.length) return;
     self.closeSheet();
-    self.open({ type: 'board', board: screen.board, query: q ? kind + q : '', exclude: not });
+    self.openSearch(screen.board, q ? withCond(kind + q) : (stack && stack.checked ? screen.query : ''), not);
   });
   this.showSheet('在 ' + screen.board + ' 搜尋', box);
   setTimeout(function() { input.focus(); }, 50);
@@ -518,4 +542,91 @@ JJMobile.prototype.renderMan = function(screen) {
       '這個看板在 PTT 網頁版沒有精華區' : '精華區暫時讀不到' + (err && err.message ? '（' + err.message + '）' : ''));
     self.failed(v, e, function() { screen.fresh = true; self.renderMan(screen); });
   });
+};
+
+// ---- search: several conditions, each a chip; recent searches -------------------------
+
+// A query of several conditions as www.ptt.cc takes them ("手機 author:abc
+// recommend:10") -> [{ q, label }]. The title words are one condition: www.ptt.cc
+// looks for them as they are, together (「盤後 閒聊」 finds no 「盤後閒聊」).
+JJMobile.queryParts = function(q) {
+  q = String(q || '').trim();
+  if (!q) return [];
+  if (/^thread:/.test(q)) return [{ q: q, label: '同標題' }];
+  var words = [], out = [];
+  q.split(/\s+/).forEach(function(t) {
+    if (/^author:/.test(t)) out.push({ q: t, label: '作者 ' + t.slice(7) });
+    else if (/^recommend:/.test(t)) out.push({ q: t, label: JJMobile.pushQueryLabel(t.slice(10)) });
+    else words.push(t);
+  });
+  if (words.length) out.unshift({ q: words.join(' '), label: words.join(' ') });
+  return out;
+};
+JJMobile.queryLabel = function(q) {
+  return JJMobile.queryParts(q).map(function(p) { return p.label; }).join(' · ');
+};
+// One more condition; a second title / 作者 / 推文數 takes the place of the first.
+JJMobile.addCondition = function(q, cond) {
+  cond = String(cond || '').trim();
+  if (!cond) return String(q || '').trim();
+  var parts = JJMobile.queryParts(q).filter(function(p) { return !/^thread:/.test(p.q); });
+  var kind = /^(author|recommend):/.exec(cond);
+  parts = parts.filter(function(p) {
+    return kind ? p.q.indexOf(kind[0]) !== 0 : /^(author|recommend):/.test(p.q);
+  });
+  var out = parts.map(function(p) { return p.q; });
+  if (cond && out.indexOf(cond) < 0) out.push(cond);
+  return out.join(' ');
+};
+JJMobile.searchLabel = function(s) {
+  var t = JJMobile.queryLabel(s.query);
+  if (s.exclude && s.exclude.length) t += (t ? ' · ' : '') + '不要 ' + s.exclude.join(' ');
+  return t;
+};
+
+// Under a searched list's title: each condition with ✕ (the search without
+// it), and 「＋ 加條件」.
+JJMobile.prototype.conditionChips = function(screen) {
+  var self = this;
+  var el = JJMobile.el;
+  var row = el('div', 'jjm-chips jjm-conds');
+  var again = function(query, exclude) {
+    self.replace({ type: 'board', board: screen.board, query: query, exclude: exclude });
+  };
+  var parts = JJMobile.queryParts(screen.query);
+  var ex = screen.exclude || [];
+  parts.forEach(function(p) {
+    row.appendChild(JJMobile.button('jjm-chip jjm-on', p.label + ' ✕', function() {
+      again(parts.filter(function(o) { return o !== p; }).map(function(o) { return o.q; }).join(' '), ex);
+    }));
+  });
+  ex.forEach(function(w) {
+    row.appendChild(JJMobile.button('jjm-chip jjm-on', '不要 ' + w + ' ✕', function() {
+      again(screen.query || '', ex.filter(function(o) { return o !== w; }));
+    }));
+  });
+  row.appendChild(JJMobile.button('jjm-chip', '＋ 加條件', function() { self.searchSheet(screen); }));
+  return row;
+};
+
+JJMobile.SEARCH_HISTORY_KEY = 'jjptt.m.searches';
+JJMobile.SEARCH_HISTORY_MAX = 20;
+// The list with `s` first (the same search once only).
+JJMobile.rememberSearch = function(list, s) {
+  var key = function(x) { return [String(x.board).toLowerCase(), x.query || '', (x.exclude || []).join(' ')].join('\n'); };
+  var k = key(s);
+  return [s].concat((list || []).filter(function(x) { return key(x) !== k; })).slice(0, JJMobile.SEARCH_HISTORY_MAX);
+};
+JJMobile.prototype.recentSearches = function(board) {
+  var b = String(board || '').toLowerCase();
+  return (JJMobile.store(JJMobile.SEARCH_HISTORY_KEY) || []).filter(function(x) {
+    return String(x.board).toLowerCase() === b;
+  }).slice(0, 6);
+};
+JJMobile.prototype.openSearch = function(board, query, exclude) {
+  var s = { board: board, query: query || '', exclude: exclude || [] };
+  if (s.query || s.exclude.length) {
+    JJMobile.store(JJMobile.SEARCH_HISTORY_KEY, JJMobile.rememberSearch(JJMobile.store(JJMobile.SEARCH_HISTORY_KEY), s));
+  }
+  this.open({ type: 'board', board: board, query: s.query, exclude: s.exclude });
 };

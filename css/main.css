@@ -2207,3 +2207,7 @@ body.jj-mobile .jjm-load-time.jjm-slow { color: var(--warn); }
 .jjm .jjm-card-key { flex: 0 0 6.5em; color: var(--sub); }
 .jjm .jjm-card-value { flex: 1; word-break: break-all; }
 .jjm .jjm-btn-danger { background: var(--warn); }
+/* search: conditions under the title, recent searches */
+.jjm .jjm-conds { padding: 6px 12px 0; flex-wrap: wrap; }
+.jjm .jjm-recent { flex-wrap: wrap; align-items: center; }
+.jjm .jjm-chips-label { font-size: var(--f-sm); color: var(--sub); }
