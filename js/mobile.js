@@ -584,6 +584,7 @@ JJMobile.prototype.render = function(screen) {
   else if (screen.type === 'article') this.renderArticle(screen);
   else if (screen.type === 'man') this.renderMan(screen);
   else if (screen.type === 'mail') this.renderMail(screen);
+  else if (screen.type === 'multi') this.renderMulti(screen);
   else if (screen.type === 'settings') { this.renderSettings(screen); this.loaded(screen, ''); }
 };
 
@@ -694,6 +695,8 @@ JJMobile.prototype.setBar = function(screen) {
     add('reload', '重新整理', function() { self.reload(screen); });
   } else if (screen.type === 'man') {
     add('reload', '重新整理', function() { screen.fresh = true; self.renderMan(screen); });
+  } else if (screen.type === 'multi') {
+    add('reload', '重新整理', function() { screen.fresh = true; self.renderMulti(screen); });
   } else if (screen.type === 'mail') {
     add('edit', '寫信', function() { self.mailSheet({}); });
     add('reload', '重新整理', function() { self.renderMail(screen); });

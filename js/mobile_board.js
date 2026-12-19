@@ -356,6 +356,12 @@ JJMobile.prototype.searchSheet = function(screen) {
   notInput.setAttribute('enterkeyhint', 'search');
   notInput.value = (screen.exclude || []).join(' ');
   box.appendChild(notInput);
+  var boardsInput = el('input', 'jjm-boards-input');
+  boardsInput.type = 'search';
+  boardsInput.placeholder = '也搜這些板（例如 Tech_Job Salary，空白隔開）';
+  boardsInput.setAttribute('autocapitalize', 'off');
+  boardsInput.setAttribute('enterkeyhint', 'search');
+  box.appendChild(boardsInput);
   // already a search here: the new condition added to it (off: a new search)
   var stack = null;
   if (screen.query && !/^thread:/.test(screen.query)) {
@@ -389,7 +395,10 @@ JJMobile.prototype.searchSheet = function(screen) {
     var not = JJMobile.splitWords(notInput.value);
     if (!q && !not.length) return;
     self.closeSheet();
-    self.openSearch(screen.board, q ? withCond(kind + q) : (stack && stack.checked ? screen.query : ''), not);
+    var query = q ? withCond(kind + q) : (stack && stack.checked ? screen.query : '');
+    var boards = JJMobile.boardList(screen.board, boardsInput.value);
+    if (boards.length > 1) self.open({ type: 'multi', boards: boards, query: query, exclude: not });
+    else self.openSearch(screen.board, query, not);
   });
   this.showSheet('在 ' + screen.board + ' 搜尋', box);
   setTimeout(function() { input.focus(); }, 50);
@@ -629,4 +638,60 @@ JJMobile.prototype.openSearch = function(board, query, exclude) {
     JJMobile.store(JJMobile.SEARCH_HISTORY_KEY, JJMobile.rememberSearch(JJMobile.store(JJMobile.SEARCH_HISTORY_KEY), s));
   }
   this.open({ type: 'board', board: board, query: s.query, exclude: s.exclude });
+};
+
+// ---- 多板搜尋: the same search on several boards, a section each --------------------
+
+// This board first, then the others typed (board names only, each once).
+JJMobile.boardList = function(first, more) {
+  var out = [], seen = {};
+  [first].concat(JJMobile.splitWords(more)).forEach(function(b) {
+    b = String(b || '').trim();
+    if (!/^[A-Za-z0-9][\w\-]{0,15}$/.test(b) || seen[b.toLowerCase()]) return;
+    seen[b.toLowerCase()] = true;
+    out.push(b);
+  });
+  return out.slice(0, 8);
+};
+
+JJMobile.prototype.renderMulti = function(screen) {
+  var self = this;
+  var el = JJMobile.el;
+  var v = screen.view;
+  var ex = screen.exclude || [];
+  var q = screen.query || '';
+  screen.title = screen.boards.join('、') + (q ? ' · ' + JJMobile.queryLabel(q) : '') + (ex.length ? ' · 不要 ' + ex.join(' ') : '');
+  this.titleEl.textContent = screen.title;
+  this.fitBar();
+  v.innerHTML = '';
+  var done = 0;
+  screen.boards.forEach(function(b) {
+    var sec = el('div', 'jjm-multi-sec');
+    sec.appendChild(el('div', 'jjm-section', b));
+    var list = el('div', 'jjm-list jjm-articles');
+    sec.appendChild(list);
+    v.appendChild(sec);
+    var wait = self.loading(sec);
+    // each board's results as a list of their own (上一篇 / 下一篇 within it)
+    var part = { type: 'board', board: b, query: q, exclude: ex, entries: [], view: v };
+    var url = JJMobile.WEB + '/bbs/' + encodeURIComponent(b) + (q ? '/search?q=' + encodeURIComponent(q) : '/index.html');
+    var end = function(how) { if (++done === screen.boards.length) self.loaded(screen, how); };
+    self.listDoc(url, screen.fresh).then(function(doc) {
+      wait.remove();
+      var page = JJMobile.parseIndex(doc, !q);
+      var left = page.entries.filter(function(e) { return !JJMobile.excluded(e.title, ex); });
+      if (!left.length) list.appendChild(el('div', 'jjm-more', '沒有符合的文章'));
+      left.forEach(function(e) {
+        part.entries.push(e);
+        list.appendChild(self.entryRow(part, e));
+      });
+      if (page.older) sec.appendChild(JJMobile.button('jjm-more', '在 ' + b + ' 看更多結果', function() { self.openSearch(b, q, ex); }));
+      end(doc.jjFromTerm ? 'BBS' : '網頁');
+    }).catch(function(err) {
+      wait.remove();
+      list.appendChild(el('div', 'jjm-more', b + ' 讀不到' + (err && err.message ? '（' + err.message + '）' : '')));
+      end('失敗');
+    });
+  });
+  screen.fresh = false;
 };

@@ -3429,6 +3429,11 @@ test('搜尋紀錄: newest first, the same search once, at most 20; per board, a
   assert.strictEqual(JJMobile.searchLabel({ query: '', exclude: ['Re'] }), '不要 Re');
 });
 
+test('多板搜尋: this board first, then the ones typed (spaces / commas), each once in any case, not-a-board left out, 8 at most', function() {
+  sameJson(JJMobile.boardList('Stock', 'Tech_Job, salary stock 中文 Option'), ['Stock', 'Tech_Job', 'salary', 'Option']);
+  sameJson(JJMobile.boardList('Stock', ''), ['Stock']);
+  assert.strictEqual(JJMobile.boardList('A', 'b c d e f g h i j').length, 8);
+});
 test('搜尋 → 不要的字: split on spaces / commas, any case, 全形 and 半形 alike; rows left out are counted, 置底 never', function() {
   assert.deepStrictEqual(JJMobile.splitWords(' iPhone, 蘋果，三星、 '), ['iPhone', '蘋果', '三星']);
   assert.deepStrictEqual(JJMobile.splitWords(''), []);

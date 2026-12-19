@@ -2211,3 +2211,5 @@ body.jj-mobile .jjm-load-time.jjm-slow { color: var(--warn); }
 .jjm .jjm-conds { padding: 6px 12px 0; flex-wrap: wrap; }
 .jjm .jjm-recent { flex-wrap: wrap; align-items: center; }
 .jjm .jjm-chips-label { font-size: var(--f-sm); color: var(--sub); }
+/* 多板搜尋: a section per board */
+.jjm .jjm-multi-sec { margin-bottom: 10px; }
