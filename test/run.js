@@ -3541,6 +3541,12 @@ test('board list from the BBS: 推文數 put right on the rows www.ptt.cc gave (
   m.mergeList({ board: 'X', entries: [e('a', 'b')] }, [{ num: 5, nrec: '', author: 'zz', title: 'other' }]);
   assert.strictEqual(top.length, 0);
   assert.ok(!JJMobile.sameListRow({ author: 'bob', title: '[問卦]' }, e('[問卦] 很長', 'bob')), 'a short cut title is not enough');
+  // the BBS gives other punctuation than www.ptt.cc (Big5): still the same article
+  assert.ok(JJMobile.sameListRow({ author: 'Ann', title: '[食記] 馬來西亞吉隆坡―Nasi Lemak Wanjo Kg B' },
+    e('[食記] 馬來西亞吉隆坡—Nasi Lemak Wanjo Kg Baru｜走進甘榜巴魯的', 'ann')), 'dash from Big5');
+  assert.ok(JJMobile.sameListRow({ author: 'bo', title: 'Fw: [食記] [苗栗後龍] 週日夜市•紅豆湯 燒仙草' },
+    e('Fw: [食記] [苗栗後龍] 週日夜市‧紅豆湯 燒仙草', 'bo')), 'dot from Big5');
+  assert.ok(!JJMobile.sameListRow({ author: 'bo', title: '[食記] 台北 福鍋' }, e('[食記] 台北 口覽盈豚', 'bo')), 'another article');
 });
 
 test('live pushes on a big article: 真.事實查核 not done again while pushes stream in (a second and more over thousands), small ones every time', function() {

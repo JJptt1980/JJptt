@@ -388,12 +388,20 @@ JJMobile.prototype.liveList = function(screen) {
 };
 
 // A BBS list row is this list entry: same author, the title the same (the
-// BBS cuts long ones at the screen's edge).
+// BBS cuts long ones at the screen's edge). Punctuation is left out: the
+// BBS (Big5) and www.ptt.cc do not give the same character for some of it
+// (「—」 vs 「―」, 「｜」, 「‧」), and a row not matched was put on top of
+// the list again as new -- the same article twice, the newest first.
 JJMobile.sameListRow = function(row, e) {
-  var squash = function(s) { return String(s || '').replace(/\s+/g, ''); };
+  var squash = function(s) {
+    return String(s || '').replace(/[^0-9A-Za-z\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]+/g, '');
+  };
   if (String(row.author).toLowerCase() !== String(e.author || '').toLowerCase()) return false;
   var a = squash(row.title), b = squash(e.title);
-  return !!a && (a === b || (a.length >= 8 && b.indexOf(a) === 0));
+  if (!a) return false;
+  if (a === b) return true;
+  // cut at the screen's edge, perhaps in the middle of its last character
+  return a.length >= 8 && (b.indexOf(a) === 0 || b.indexOf(a.slice(0, -1)) === 0);
 };
 
 JJMobile.prototype.mergeList = function(screen, rows) {
