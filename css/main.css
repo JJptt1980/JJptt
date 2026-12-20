@@ -2213,3 +2213,7 @@ body.jj-mobile .jjm-load-time.jjm-slow { color: var(--warn); }
 .jjm .jjm-chips-label { font-size: var(--f-sm); color: var(--sub); }
 /* 多板搜尋: a section per board */
 .jjm .jjm-multi-sec { margin-bottom: 10px; }
+
+/* a day ends in a board's list (JJMobile.dateSep) */
+body.jj-mobile .jjm-date-sep { display: flex; align-items: center; gap: 8px; margin: 2px 16px; font-size: var(--f-xs); opacity: .55; }
+body.jj-mobile .jjm-date-sep::before, body.jj-mobile .jjm-date-sep::after { content: ''; flex: 1; border-top: 1px solid currentColor; opacity: .5; }

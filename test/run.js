@@ -3549,6 +3549,19 @@ test('board list from the BBS: 推文數 put right on the rows www.ptt.cc gave (
   assert.ok(!JJMobile.sameListRow({ author: 'bo', title: '[食記] 台北 福鍋' }, e('[食記] 台北 口覽盈豚', 'bo')), 'another article');
 });
 
+test('board list: a line with the date where the list goes on to another day, none before the first article or around 置底', function() {
+  var made = [];
+  var saveEl = JJMobile.el;
+  JJMobile.el = function(tag, cls, text) { made.push(text); return { cls: cls, text: text }; };
+  try {
+    var screen = { lastDate: '' };
+    var dates = [['9/28', true], ['12/20'], ['12/20'], ['12/18'], ['12/18'], ['12/17']];
+    var out = dates.map(function(d) { return JJMobile.dateSep(screen, { date: d[0], pinned: !!d[1] }); });
+    assert.deepStrictEqual(out.map(function(x) { return x && x.text; }), [null, null, null, '12/18', null, '12/17']);
+    assert.strictEqual(JJMobile.dateSep(screen, { date: '' }), null, 'no date: no line');
+  } finally { JJMobile.el = saveEl; }
+});
+
 test('live pushes on a big article: 真.事實查核 not done again while pushes stream in (a second and more over thousands), small ones every time', function() {
   var m = Object.create(JJMobile.prototype), runs = 0;
   m.app = { factCheck: { analyze: function() { runs++; return { tags: [], report: [] }; } } };

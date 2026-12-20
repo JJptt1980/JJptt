@@ -51,6 +51,7 @@ JJMobile.prototype.renderBoard = function(screen) {
   this.titleEl.textContent = screen.title;
   this.fitBar();
   screen.entries = [];
+  screen.lastDate = '';
   screen.excludedN = 0;
   screen.excludeNote = null;
   if (q || ex.length) v.appendChild(this.conditionChips(screen));
@@ -210,7 +211,20 @@ JJMobile.prototype.appendEntry = function(screen, e) {
   if (this.hiddenEntry(e) === 'hide') return;
   if (this.excludeEntry(screen, e)) return;
   screen.entries.push(e);
+  var sep = JJMobile.dateSep(screen, e);
+  if (sep) screen.listNode.appendChild(sep);
   screen.listNode.appendChild(this.entryRow(screen, e));
+};
+
+// A thin line with the date where the list goes on to another day (newest
+// first: 12/20, then 12/18 -- no one posted on 12/19, nothing left out),
+// not before the first article nor around 置底 rows.
+JJMobile.dateSep = function(screen, e) {
+  if (e.pinned || !e.date) return null;
+  var d = String(e.date).trim(), last = screen.lastDate;
+  screen.lastDate = d;
+  if (!last || last === d) return null;
+  return JJMobile.el('div', 'jjm-date-sep', d);
 };
 
 // A list row for entry e (its place in screen.entries looked up when it is
