@@ -102,7 +102,7 @@ JJMobile.prototype.liveTick = function(screen, mine) {
     if (screen.live !== st || st.article !== article) return false;
     st.fails = 0;
     st.okAt = Date.now();
-    var start = since && r.total >= since ? since : JJMobile.liveAnchor(r.lines, r.first, article.pushes || []);
+    var start = JJMobile.liveFrom(r, since, article.pushes || []);
     var fresh = start === null ? null : JJMobile.livePushes(r.lines, start, r.total);
     var gap = null;
     if (fresh === null) {
@@ -133,6 +133,18 @@ JJMobile.prototype.liveTick = function(screen, mine) {
     return found;
   });
   return st.busy;
+};
+
+// Where the new pushes start: after line `since` (the last look's end)
+// while that is still the last push known; the author editing the text
+// above the pushes moves every line under it (lines more: the last pushes
+// came round again as new, shown twice), so then where the known pushes
+// end now (liveAnchor; null: not among the lines read).
+JJMobile.liveFrom = function(r, since, pushes) {
+  if (!since || r.total < since) return JJMobile.liveAnchor(r.lines, r.first, pushes);
+  var last = pushes[pushes.length - 1], at = r.lines[since];
+  if (!last || at === undefined || !JJPtt.PUSH_LINE.test(at) || JJMobile.samePushLine(at, last, true)) return since;
+  return JJMobile.liveAnchor(r.lines, r.first, pushes);
 };
 
 // A push line of the BBS screen is this push (from www.ptt.cc): 推 / 噓 / →,

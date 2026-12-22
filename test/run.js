@@ -3433,7 +3433,7 @@ FakeBbsArticle.prototype.snap = function(since, enough) {
   var self = this;
   var grab = function() { for (var l = first; l <= Math.min(total, first + page - 1); ++l) lines[l] = self.lines[l - 1]; };
   grab();
-  while (first > 1 && !(since ? first <= since + 1 : enough && enough(lines, first, total)) && ++pages < JJPtt.TAIL_PAGES) {
+  while (first > 1 && !(since ? first <= since : enough && enough(lines, first, total)) && ++pages < JJPtt.TAIL_PAGES) {
     first = Math.max(1, first - page);
     grab();
   }
@@ -3537,6 +3537,40 @@ test('精華區: rows from www.ptt.cc /man/ (◆ folder = index.html, ◇ articl
   assert.strictEqual(got.length, 2);
   assert.strictEqual(got[0].dir, true);
   assert.strictEqual(got[1].url, '');
+});
+
+test('live pushes: the author editing the text (lines more above the pushes) does not bring the last pushes round again as new', function() {
+  var bbs = new FakeBbsArticle(30);
+  var r = bbs.snap(null, null);
+  var known = bbs.pushes();
+  var since = r.total;
+  // no edit: on from the last look's end
+  bbs.add(); bbs.add();
+  r = bbs.snap(since, null);
+  assert.strictEqual(JJMobile.liveFrom(r, since, known), since);
+  // the author adds 3 lines to the text: every line under them moves down 3
+  bbs.lines.splice(5, 0, '補充一', '補充二', '補充三');
+  r = bbs.snap(since, null);
+  var start = JJMobile.liveFrom(r, since, known);
+  var fresh = JJMobile.livePushes(r.lines, start, r.total);
+  assert.deepStrictEqual(fresh.map(function(p) { return p.content; }), bbs.pushes().slice(30).map(function(p) { return p.content; }),
+    'only the 2 new ones, not the last 3 again');
+  assert.strictEqual(JJMobile.liveFrom({ lines: {}, first: 1, total: 5 }, 0, []), JJMobile.liveAnchor({}, 1, []), 'first look: the anchor');
+});
+
+test('tools/live-replay.js: a steady thread keeps up, a long drop leaves pushes out (略過), an edit shows none twice (as the app was: twice)', function() {
+  var R = require('../tools/live-replay.js');
+  var n = R.appNumbers();
+  assert.ok(n.waits.length > 3 && n.tailPages > 0 && n.probeFails > 0, 'numbers read from the app');
+  var steady = R.replay(R.madeUp(20, 30));
+  assert.ok(steady.lagMax < 10 && !steady.skipped && !steady.twice, JSON.stringify(steady));
+  var drop = R.replay(R.madeUp(60, 30), { drops: [{ at: 300, for: 600 }] });
+  assert.ok(drop.skipped > 0 && drop.longestWithoutLook > 600, JSON.stringify(drop));
+  assert.strictEqual(R.replay(R.madeUp(20, 30), { edits: [{ at: 900, lines: 5 }] }).twice, 0);
+  assert.strictEqual(R.replay(R.madeUp(20, 30), { edits: [{ at: 900, lines: 5 }], oldApp: true }).twice, 5);
+  var html = '<span class="f3 hl push-userid">a</span><span class="push-ipdatetime"> 1.2.3.4 12/20 21:05\n</span>' +
+             '<span class="push-ipdatetime"> 12/20 21:05\n</span><span class="push-ipdatetime"> 12/20 21:07\n</span>';
+  assert.deepStrictEqual(R.pushTimes(html), [15, 45, 150], 'a minute\'s pushes spread over it');
 });
 
 test('live pushes, how they stand after 推文 N: 「● 即時」, 「● 即時・N 秒前」 once the last look is 10 s ago, 「○ 即時推文重試中」 while the BBS fails, nothing when off', function() {

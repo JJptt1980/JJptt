@@ -1681,7 +1681,7 @@ JJPtt.prototype.readEnd = function(since, enough) {
   };
   var back = function() {
     var st = grab();
-    var have = since ? first <= since + 1 : !!(enough && enough(lines, first, total));
+    var have = since ? first <= since : !!(enough && enough(lines, first, total));  // line since too: still the last push? (JJMobile.liveFrom)
     if (have || st.rowIndexStart <= 1 || ++pages >= JJPtt.TAIL_PAGES) return;
     var prev = self.screen();
     self.send('\x1b[5~');  // Page Up
