@@ -2303,3 +2303,99 @@ JJPtt.prototype.manArticle = function(board, path, title) {
     });
   });
 };
+
+// ---- 改文 (E): the text of one's own article -----------------------------------------
+// pttbbs bbs.c edit_post / edit.c: E on it in the list (「編輯: [1] 文章內文
+// [2] 我的推文」 when one has pushed it: 1), the editor with the whole file
+// -- 作者 / 標題 / 時間, a blank line, the text, then 「--」, 發信站 and
+// pushes. Only the text is changed: F5 (跳至行號) to line 5, Ctrl-Y until
+// the 「--」 line is under the cursor, the new text typed above it, Ctrl-X,
+// s. The title stays (changing it can cost 稿費). Anything not as expected:
+// Ctrl-Q, nothing changed.
+
+JJPtt.EDIT_ASK = /編輯:\s*\[1\]\s*文章內文/;
+JJPtt.EDIT_NO = /無法編輯|不能編輯|沒有權限|權限不足|您不能|已損毀/;
+JJPtt.EDIT_MAX_LINES = 400;
+
+JJPtt.prototype.cursorText = function() {
+  var buf = this.app.buf;
+  return buf.getRowText(buf.cur_y || 0, 0, buf.cols).replace(/\s+$/, '');
+};
+
+JJPtt.prototype.editArticle = function(url, text) {
+  var self = this;
+  var lines = String(text || '').replace(/\r\n?/g, '\n').replace(/\s+$/, '').split('\n');
+  if (!lines.join('').trim()) return Promise.reject(new Error('內文是空的'));
+  var abort = function(msg) {
+    var before = self.screen();
+    self.send('\x11');  // Ctrl-Q: 放棄, nothing changed
+    return self.settle(before, 2000).then(function() {
+      if (/按任意鍵|請按任意鍵/.test(self.screen())) self.send(' ');
+      self.hereUrl = null;
+      throw new Error(msg + '（沒有改到任何東西）');
+    });
+  };
+  return this.run(function() {
+    return self.ensureIn().then(function() {
+      return self.toArticle(url);
+    }).then(function() {
+      var before = self.screen();
+      self.send('E');
+      return self.wait({ no: JJPtt.EDIT_NO, ask: JJPtt.EDIT_ASK, editor: JJPtt.EDITOR }, 8000, before, '修改文章');
+    }).then(function(k) {
+      if (k === 'no') {
+        if (/按任意鍵|請按任意鍵/.test(self.screen())) self.send(' ');
+        throw new Error('PTT 不讓改這篇（只能改自己的文章）');
+      }
+      if (k === 'editor') return null;
+      var before = self.screen();
+      self.send('1\r');
+      return self.wait({ editor: JJPtt.EDITOR }, 8000, before, '打開編輯器');
+    }).then(function() {
+      return self.settle(self.screen(), 1500);
+    }).then(function() {
+      // to line 5, the first of the text
+      return self.sendSync('\x1b[15~', 2000);
+    }).then(function() {
+      if (!/跳至|行號|第幾行/.test(self.screen())) return abort('PTT 的編輯器跟預期的不一樣');
+      return self.sendSync('5\r', 2000);
+    }).then(function() {
+      var buf = self.app.buf, y = buf.cur_y || 0;
+      var above = buf.getRowText(y - 1, 0, buf.cols).trim(), head = buf.getRowText(y - 2, 0, buf.cols);
+      if (above || !/時間/.test(head)) return abort('文章開頭跟預期的不一樣');
+      var n = 0;
+      var del = function() {
+        if (self.cursorText() === '--') return null;
+        if (++n > JJPtt.EDIT_MAX_LINES) return abort('找不到內文結尾的「--」');
+        return self.sendSync('\x19', 1500).then(del);  // Ctrl-Y
+      };
+      return del();
+    }).then(function() {
+      lines.forEach(function(line) {
+        if (line) self.type(line);
+        self.send('\r');
+      });
+      self.send('\r');  // a blank line before 「--」, as PTT's own
+      return JJPtt.sleep(300);
+    }).then(function() {
+      var before = self.screen();
+      self.send('\x18');
+      return self.wait({ save: /檔案處理|\(S\)存檔/ }, 8000, before, '存檔');
+    }).then(function() {
+      self.send('s\r');
+      return self.answerUntil({
+        no: /無法寫入|被其他人修改過|系統錯誤/,
+        fee: /稿費.{0,20}\(Y\/N\)/i,
+        hurdle: /按任意鍵|請按任意鍵/,
+        list: /文章選讀|文章列表|系列文章|看板《/
+      }, function(k) {
+        if (k === 'no') throw new Error('PTT 沒有存進去（文章被別人改過，或系統錯誤）');
+        if (k === 'fee') return 'n\r';  // the title was never touched; never pay
+        if (k === 'list') return null;
+        return ' ';
+      }, 15000, '不確定有沒有改成功，請打開文章看看');
+    }).then(function() {
+      self.hereUrl = null;
+    });
+  });
+};

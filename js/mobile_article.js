@@ -187,6 +187,7 @@ JJMobile.prototype.fillArticle = function(screen, article) {
     window.open(PttReader.articleUrl(screen.url || article.url), '_blank');
   }));
   if (this.isMine(article) && !JJMobile.isManUrl(screen.url)) {
+    acts.appendChild(JJMobile.button('jjm-btn jjm-btn-quiet', '修改這篇…', function() { self.editSheet(screen); }));
     acts.appendChild(JJMobile.button('jjm-btn jjm-btn-quiet', '刪除這篇…', function() { self.deleteSheet(screen); }));
   }
   }
@@ -1160,4 +1161,48 @@ JJMobile.prototype.deleteSheet = function(screen) {
   box.appendChild(err);
   box.appendChild(JJMobile.button('jjm-sheet-item', '取消', function() { self.closeSheet(); }));
   this.showSheet('刪除：' + title, box);
+};
+
+// The text of one's own article as it can be changed: above the 「--」 of
+// the signature (發信站, pushes stay as they are on PTT).
+JJMobile.editableText = function(text) {
+  var t = String(text || '').replace(/\r\n?/g, '\n');
+  var i = t.search(/\n--\n/);
+  if (i >= 0) t = t.slice(0, i);
+  return t.replace(/^\n+/, '').replace(/\s+$/, '');
+};
+
+// 修改這篇: the text in a box; 存檔 changes it on PTT (JJPtt.editArticle),
+// then the article is read again. The title stays.
+JJMobile.prototype.editSheet = function(screen) {
+  var self = this;
+  var el = JJMobile.el;
+  var article = screen.article || {};
+  var form = el('form', 'jjm-sheet-form');
+  form.appendChild(el('div', 'jjm-hint', '只改內文；標題、簽名和推文不會動。'));
+  var area = el('textarea');
+  area.rows = 12;
+  area.value = JJMobile.editableText(article.text);
+  form.appendChild(area);
+  var err = el('div', 'jjm-form-error');
+  form.appendChild(err);
+  var go = el('button', 'jjm-btn jjm-btn-main', '存檔');
+  form.appendChild(go);
+  form.addEventListener('submit', function(e) {
+    e.preventDefault();
+    err.textContent = '';
+    if (!area.value.trim()) { err.textContent = '內文不能是空的'; return; }
+    go.disabled = true;
+    go.textContent = '修改中…';
+    self.ptt.editArticle(PttReader.articleUrl(article.url || screen.url), area.value).then(function() {
+      self.closeSheet();
+      if (self.app.showToast) self.app.showToast('已修改', 2000);
+      if (self.stack[self.stack.length - 1] === screen) self.reload(screen);
+    }).catch(function(e2) {
+      go.disabled = false;
+      go.textContent = '存檔';
+      self.failureNote(err, e2.message);
+    });
+  });
+  this.showSheet('修改：' + ((article.meta && article.meta['標題']) || ''), form);
 };

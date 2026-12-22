@@ -1727,6 +1727,64 @@ testAsync('刪文: someone else\'s article -- PTT refuses, said so, never a y', 
   assert.ok(f.typed.indexOf('y\r') < 0);
 });
 
+function editScript(rows) {
+  var s = boardScript({ 'E': 11 });
+  var foot = '\n\n\n\n\n\n\n\n\n\n\n\n\n\n 編輯文章  (^Z/F1)說明 (^P/^G)插入符號/範本 (^X/^Q)離開';
+  var top = ['作者  tester (測試) 看板  Test', '標題  [測試] 改文', '時間  Sat Dec 20 10:00:00 2026', ''];
+  var at = function(body) { return top.concat(body).join('\n') + foot; };
+  var tail = ['--', '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 1.2.3.4 (臺灣)', '推 friend: 加油  12/20 10:05'];
+  s.push([at(['舊內文一', '舊內文二'].concat(tail)), { '\x1b[15~': 12, '\x11': 8 }]);                     // 11: the editor
+  s.push([at(['舊內文一', '舊內文二'].concat(tail)) + '\n跳至第幾行:', { '5\r': 13 }]);                   // 12
+  s.push([(rows || at(['舊內文一', '舊內文二'].concat(tail))), { '\x19': 14, '\x11': 18 }]);            // 13: cursor on line 5
+  s.push([at(['舊內文二'].concat(tail)), { '\x19': 15 }]);                                                // 14
+  s.push([at(tail), { '\x18': 16, '\x11': 8 }]);                                                          // 15: 「--」 under the cursor
+  s.push(['檔案處理: (S)存檔 (A)放棄 (T)改標題 (E)繼續編輯', { 's\r': 17 }]);                            // 16
+  s.push(['請按任意鍵繼續', { ' ': 8 }]);                                                                 // 17
+  s.push(['放棄編輯，請按任意鍵繼續', { ' ': 8 }]);                                                        // 18
+  return s;
+}
+var EDIT_URL = 'https://www.ptt.cc/bbs/Test/M.1451110159.A.379.html';
+
+testAsync('改文: E, F5 to line 5 (the text), Ctrl-Y down to 「--」, the new text above it, Ctrl-X, s; the title, signature and pushes left alone', async function() {
+  var f = fakePtt(editScript());
+  f.app.buf.cur_y = 4;
+  await f.ptt.login('tester', 'right');
+  f.typed.length = 0;
+  await f.ptt.editArticle(EDIT_URL, '新的第一行\n新的第二行');
+  var t = f.typed;
+  assert.strictEqual(t[t.indexOf('E') + 1], '\x1b[15~');
+  assert.ok(t.indexOf('5\r') > 0);
+  assert.strictEqual(t.filter(function(k) { return k === '\x19'; }).length, 2, 'the two old lines only');
+  assert.ok(t.indexOf('新的第一行') > t.lastIndexOf('\x19') && t.indexOf('新的第二行') > 0);
+  assert.ok(t.indexOf('\x11') < 0, 'not given up');
+  sameJson(t.slice(-3), ['\x18', 's\r', ' ']);
+});
+
+testAsync('改文: the editor not as expected (no 時間 line above a blank one) -> Ctrl-Q, nothing deleted, said so', async function() {
+  var odd = '作者  tester\n標題  [測試] 改文\n內文第一行\n內文第二行\n內文第三行';
+  var f = fakePtt(editScript(odd));
+  f.app.buf.cur_y = 4;
+  await f.ptt.login('tester', 'right');
+  f.typed.length = 0;
+  await assert.rejects(f.ptt.editArticle(EDIT_URL, '新的'), /沒有改到任何東西/);
+  assert.ok(f.typed.indexOf('\x19') < 0, 'no line deleted');
+  assert.ok(f.typed.indexOf('\x11') > 0 && f.typed.indexOf('\x18') < 0);
+});
+
+testAsync('改文: someone else\'s article -- PTT refuses, said so; empty text never sent', async function() {
+  var s = boardScript({ 'E': 11 });
+  s.push(['您不能編輯別人的文章，無法編輯，請按任意鍵繼續', { ' ': 8 }]);   // 11
+  var f = fakePtt(s);
+  await f.ptt.login('tester', 'right');
+  await assert.rejects(f.ptt.editArticle(EDIT_URL, '新的'), /只能改自己的文章/);
+  await assert.rejects(f.ptt.editArticle(EDIT_URL, '  \n '), /內文是空的/);
+});
+
+test('修改這篇: the text above the signature\'s 「--」 is what can be changed', function() {
+  assert.strictEqual(JJMobile.editableText('\n第一行\n第二行\n\n--\n※ 發信站: 批踢踢實業坊\n推 a: b 12/20'), '第一行\n第二行');
+  assert.strictEqual(JJMobile.editableText('沒有簽名'), '沒有簽名');
+});
+
 test('刪除這篇 shows only under one\'s own article (any case of the ID)', function() {
   var m = Object.create(JJMobile.prototype);
   m.ptt = { user: 'Tester' };
