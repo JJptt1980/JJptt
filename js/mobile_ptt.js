@@ -636,6 +636,13 @@ JJPtt.prototype.toBoard = function(board) {
       if (depth < 3) return self.toBoard(board, depth + 1);
     });
   }
+  // in the 精華區 (z): ← back up to the board's list first ('s' does
+  // nothing there)
+  if (JJPtt.MAN_LIST.test(this.screen()) && depth < 8) {
+    var prev1 = this.screen();
+    this.send('\x1b[D');
+    return this.settle(prev1, 1500).then(function() { return self.toBoard(board, depth + 1); });
+  }
   this.listQuery = '';
   // out of an article, then "s" (select board) -- which only works in a
   // list, not in the main menu: from there, 我的最愛 first
@@ -2149,6 +2156,150 @@ JJPtt.prototype.deleteArticle = function(url) {
       }
     }).then(function() {
       self.hereUrl = null;
+    });
+  });
+};
+
+// ---- 精華區 on the BBS (z) ------------------------------------------------------------
+// When www.ptt.cc is down, or has no 精華區 for the board. Items are
+// reached by their numbers, one per level (pttbbs gem.c):
+//   jjterm:man/<board>[/<n>/<n>...]      a folder (the board's top: no numbers)
+//   jjterm:manart/<board>/<n>[/<n>...]   an article in it
+// #<title> after it: checked on opening (the 精華區 may have changed).
+// A row: "     3.   ◆ [板規] title          someone    [12/16/26]"
+// (number, ". " or "X" / ")" for hidden ones, ◆ folder / ◇ article).
+
+JJPtt.MAN_LIST = /精華文章|精華列表|精華管理|尚在吸取天地間/;
+JJPtt.MAN_EMPTY = /尚在吸取天地間/;
+
+JJPtt.parseManRow = function(row) {
+  var m = /^[>●\s]?\s*(\d+)[.X)][c ]?\s*(◆|◇|◎|★|☆)?\s*(.*?)(?:\s{2,}(\w{2,12}))?\s*\[(\d\d\/\d\d\/\d\d)\]\s*$/.exec(String(row || ''));
+  if (!m) return null;
+  return { num: +m[1], dir: m[2] === '◆', title: m[3].replace(/\s+$/, ''), owner: m[4] || '', date: m[5] };
+};
+
+JJPtt.manPath = function(url) {
+  var m = /^jjterm:(man|manart)\/([\w\-]+)((?:\/\d+)*)(?:#(.*))?$/.exec(String(url || ''));
+  if (!m) return null;
+  var title = null;
+  if (m[4]) { try { title = decodeURIComponent(m[4]); } catch (e) {} }
+  return { article: m[1] === 'manart', board: m[2], path: m[3] ? m[3].slice(1).split('/').map(Number) : [], title: title };
+};
+JJPtt.manUrl = function(board, path, r) {
+  var dir = !r || r.dir;
+  return JJPtt.TERM + (dir ? 'man/' : 'manart/') + board + (path.length ? '/' + path.join('/') : '') +
+    (r && r.title ? '#' + encodeURIComponent(r.title) : '');
+};
+
+// A folder's items as a page like www.ptt.cc's /man/ (JJMobile.parseMan).
+JJPtt.manHtml = function(board, path, rows) {
+  var esc = JJPtt.esc;
+  var h = ['<div id="topbar"><a class="board">' + esc(board) + '</a></div><div class="m-ent-container">'];
+  rows.forEach(function(r) {
+    h.push('<div class="m-ent"><div class="title"><a href="' + esc(JJPtt.manUrl(board, path.concat([r.num]), r)) + '">' +
+      esc((r.dir ? '◆ ' : '◇ ') + r.title) + '</a></div><div class="date">' + esc(r.date) + '</div></div>');
+  });
+  h.push('</div>');
+  return h.join('');
+};
+
+JJPtt.prototype.manRows = function() {
+  var buf = this.app.buf, rows = [];
+  for (var r = 1; r < (buf.rows || 24) - 1; ++r) {
+    var a = JJPtt.parseManRow(buf.getRowText(r, 0, buf.cols));
+    if (a) rows.push(a);
+  }
+  return rows;
+};
+JJPtt.prototype.manCursorRow = function() {
+  var buf = this.app.buf;
+  for (var r = 1; r < (buf.rows || 24) - 1; ++r) {
+    var text = buf.getRowText(r, 0, buf.cols);
+    if (/^[>●]/.test(text)) return JJPtt.parseManRow(text);
+  }
+  return null;
+};
+
+// Into the board's 精華區 and down `path` (numbers of folders), from
+// wherever the connection is. Resolves 'empty' for an empty folder.
+JJPtt.prototype.toMan = function(board, path) {
+  var self = this;
+  return this.toBoard(board).then(function() {
+    var before = self.screen();
+    self.send('z');
+    return self.wait({ man: JJPtt.MAN_LIST, none: /沒有精華區|無法進入|權限不足/ }, 8000, before, '進 ' + board + ' 精華區');
+  }).then(function(k) {
+    if (k === 'none') throw new Error(board + ' 板的精華區進不去');
+    var i = 0;
+    var down = function() {
+      if (i >= path.length) return JJPtt.MAN_EMPTY.test(self.screen()) ? 'empty' : 'list';
+      var n = path[i++];
+      return self.manTo(n).then(function(here) {
+        if (!here.dir) throw new Error('精華區的目錄變了，請回上一層重新整理');
+        var before = self.screen();
+        self.send('\r');
+        return self.wait({ man: JJPtt.MAN_LIST }, 8000, before, '打開精華區目錄');
+      }).then(function() { return self.settle(self.screen(), 800); }).then(down);
+    };
+    return down();
+  });
+};
+
+// The cursor onto item n of the folder on screen (its number typed).
+JJPtt.prototype.manTo = function(n) {
+  var self = this;
+  return this.sendSync(n + '\r', 2000).then(function() {
+    var here = self.manCursorRow();
+    if (!here || here.num !== n) throw new Error('精華區找不到第 ' + n + ' 項，請回上一層重新整理');
+    return here;
+  });
+};
+
+JJPtt.MAN_PAGES = 25;
+// A folder of the 精華區: every item in it, page by page (Page Down until
+// nothing new).
+JJPtt.prototype.manPage = function(board, path) {
+  var self = this;
+  return this.run(function() {
+    return self.ensureIn().then(function() {
+      return self.toMan(board, path);
+    }).then(function(k) {
+      if (k === 'empty') return JJPtt.manHtml(board, path, []);
+      var all = [], seen = {}, pages = 0;
+      var more = function() {
+        var fresh = 0;
+        self.manRows().forEach(function(r) {
+          if (seen[r.num]) return;
+          seen[r.num] = true; fresh++; all.push(r);
+        });
+        if (!fresh || ++pages >= JJPtt.MAN_PAGES) return null;
+        return self.sendSync('\x1b[6~', 1500).then(more);
+      };
+      return self.sendSync('\x1b[1~', 1500).then(more).then(function() {
+        all.sort(function(a, b) { return a.num - b.num; });
+        return JJPtt.manHtml(board, path, all);
+      });
+    });
+  });
+};
+
+// An article of the 精華區 (the last number of path), every page of it.
+JJPtt.prototype.manArticle = function(board, path, title) {
+  var self = this;
+  return this.run(function() {
+    return self.ensureIn().then(function() {
+      return self.toMan(board, path.slice(0, -1));
+    }).then(function() {
+      return self.manTo(path[path.length - 1]);
+    }).then(function(here) {
+      if (here.dir) throw new Error('精華區的目錄變了，請回上一層重新整理');
+      var squash = function(s) { return String(s || '').replace(/\s+/g, ''); };
+      if (title && squash(here.title).indexOf(squash(title).slice(0, 10)) !== 0) {
+        throw new Error('精華區的內容變了，請回上一層重新整理');
+      }
+      return self.readHere();
+    }).then(function(lines) {
+      return { url: JJPtt.manUrl(board, path, { title: title || '' }), html: JJPtt.articleHtml(lines) };
     });
   });
 };

@@ -507,7 +507,7 @@ JJMobile.prototype.prefetchList = function(screen, from) {
 JJMobile.manEntry = function(href, text) {
   var title = String(text || '').replace(/^\s*[◆◇→]?\s*/, '').replace(/\s+$/, '');
   href = href || '';
-  return { title: title, url: href ? JJMobile.webUrl(href) : '', dir: /\/index\.html$/.test(href) };
+  return { title: title, url: href ? JJMobile.webUrl(href) : '', dir: /\/index\.html$/.test(href) || /^jjterm:man\//.test(href) };
 };
 JJMobile.parseMan = function(doc) {
   var out = [];
@@ -519,7 +519,7 @@ JJMobile.parseMan = function(doc) {
   }
   return out;
 };
-JJMobile.isManUrl = function(url) { return /^https?:\/\/www\.ptt\.cc\/man\//.test(url || ''); };
+JJMobile.isManUrl = function(url) { return /^(?:https?:\/\/www\.ptt\.cc\/man\/|jjterm:man)/.test(url || ''); };
 // The 精華區 page of a board ('' the top), as www.ptt.cc gives it.
 JJMobile.manUrl = function(board, path) {
   return path || JJMobile.WEB + '/man/' + encodeURIComponent(board) + '/index.html';
@@ -534,11 +534,13 @@ JJMobile.prototype.renderMan = function(screen) {
   this.fitBar();
   v.innerHTML = '';
   var wait = this.loading(v);
-  this.listDoc(JJMobile.manUrl(screen.board, screen.path), screen.fresh).then(function(doc) {
+  var manUrl = screen.bbsMan ? JJPtt.manUrl(screen.board, []) : JJMobile.manUrl(screen.board, screen.path);
+  this.listDoc(manUrl, screen.fresh).then(function(doc) {
     screen.fresh = false;
     wait.remove();
     var items = JJMobile.parseMan(doc);
-    self.loaded(screen, '網頁');
+    self.loaded(screen, doc.jjFromTerm ? 'BBS' : '網頁');
+    if (doc.jjFromTerm && !JJPtt.isTermUrl(manUrl)) v.appendChild(el('div', 'jjm-hint jjm-term-note', 'PTT 網頁版現在故障，改用 BBS 連線讀取'));
     var list = el('div', 'jjm-list jjm-articles jjm-man');
     v.appendChild(list);
     if (!items.length) { v.appendChild(el('div', 'jjm-more', '這裡是空的')); return; }
@@ -560,9 +562,15 @@ JJMobile.prototype.renderMan = function(screen) {
     });
   }).catch(function(err) {
     wait.remove();
+    // not on www.ptt.cc: the BBS has it (logged in)
+    if (err && err.message === i18n('reader_err_notOnWeb') && !screen.path && !screen.bbsMan && self.ptt && self.ptt.user) {
+      screen.bbsMan = true;
+      self.renderMan(screen);
+      return;
+    }
     self.loaded(screen, '失敗');
     var e = new Error(err && err.message === i18n('reader_err_notOnWeb') ?
-      '這個看板在 PTT 網頁版沒有精華區' : '精華區暫時讀不到' + (err && err.message ? '（' + err.message + '）' : ''));
+      '這個看板在 PTT 網頁版沒有精華區' + (self.ptt && self.ptt.user ? '' : '，登入 PTT 帳號後可以改用 BBS 連線看') : '精華區暫時讀不到' + (err && err.message ? '（' + err.message + '）' : ''));
     self.failed(v, e, function() { screen.fresh = true; self.renderMan(screen); });
   });
 };

@@ -1581,6 +1581,66 @@ testAsync('信箱: opening a letter whose number now has another sender (new mai
   await assert.rejects(f.ptt.mailArticle(1, { author: 'SYSOP', title: '新的信' }), /信箱的信變了/);
 });
 
+// ---- 精華區 on the BBS ----
+var MAN_HEAD = '【精華文章】                     Stock\n  編號    標  題                                  編  選        日  期';
+test('精華區 rows (pttbbs gem.c): number, ◆ folder / ◇ article, title, 編選, date; other lines are not items', function() {
+  sameJson(JJPtt.parseManRow('     1.   ◆ [板規] 本板板規                       SYSOP        [12/16/26]'),
+           { num: 1, dir: true, title: '[板規] 本板板規', owner: 'SYSOP', date: '12/16/26' });
+  sameJson(JJPtt.parseManRow('>    2.   ◇ Stock 新手 FAQ                                     [01/02/25]'),
+           { num: 2, dir: false, title: 'Stock 新手 FAQ', owner: '', date: '01/02/25' });
+  assert.strictEqual(JJPtt.parseManRow('    12X   ◇ 板主才看得到              abc          [03/04/24]').num, 12);
+  assert.strictEqual(JJPtt.parseManRow('  編號    標  題                                  編  選        日  期'), null);
+  sameJson(JJPtt.manPath('jjterm:manart/Stock/3/2#' + encodeURIComponent('新手 FAQ')),
+           { article: true, board: 'Stock', path: [3, 2], title: '新手 FAQ' });
+  sameJson(JJPtt.manPath('jjterm:man/Stock'), { article: false, board: 'Stock', path: [], title: null });
+  assert.ok(JJMobile.isManUrl('jjterm:man/Stock/1') && JJMobile.isManUrl('jjterm:manart/Stock/1'));
+  var e = JJMobile.manEntry('jjterm:man/Stock/1#x', '◆ x');
+  assert.ok(e.dir && e.title === 'x', 'a BBS folder opens as a folder');
+  assert.ok(!JJMobile.manEntry('jjterm:manart/Stock/2#y', '◇ y').dir);
+});
+
+function manScript() {
+  var s = boardScript({});
+  s[8][1].z = 20;
+  while (s.length < 20) s.push(['', {}]);
+  s[20] = [MAN_HEAD + '\n>    1.   ◆ 板規與公告                            SYSOP        [12/16/26]\n' +
+           '     2.   ◇ 新手必看                              abc          [01/02/25]', { '\x1b[1~': 20, '1\r': 20, '2\r': 21 }];
+  s[21] = [MAN_HEAD + '\n     1.   ◆ 板規與公告                            SYSOP        [12/16/26]\n' +
+           '>    2.   ◇ 新手必看                              abc          [01/02/25]', { '1\r': 20, '\r': 22 }];
+  s[20][1]['\r'] = 23;
+  s[20][1]['\x1b[D'] = 8;
+  var art = ['作者  abc', '標題  新手必看', '內文'];
+  while (art.length < 23) art.push('');
+  art.push('  瀏覽 第 1/1 頁 (100%)  目前顯示: 第 01~03 行 (y)回應(X)推文');
+  s[22] = [art.join('\n'), { 'q': 21 }];
+  s[23] = [MAN_HEAD.replace('Stock', 'Stock 板規與公告') + '\n>    1.   ◇ 板規 v3                              SYSOP        [12/16/26]', { '\x1b[1~': 23, '\x1b[6~': 23, '\x1b[D': 20 }];
+  s[21][1]['\x1b[D'] = 8;
+  return s;
+}
+
+testAsync('精華區 on the BBS: the board, z, every item of the top folder; a folder by its number (→ in), items link back with their numbers', async function() {
+  var f = fakePtt(manScript());
+  await f.ptt.login('tester', 'right');
+  f.typed.length = 0;
+  var html = await f.ptt.manPage('Test', []);
+  assert.ok(f.typed.indexOf('z') > 0, 'z in the board');
+  assert.ok(html.indexOf('jjterm:man/Test/1#') > 0, 'folder 1');
+  assert.ok(html.indexOf('jjterm:manart/Test/2#') > 0, 'article 2');
+  assert.ok(html.indexOf('◆ 板規與公告') > 0);
+  var sub = await f.ptt.manPage('Test', [1]);
+  assert.ok(sub.indexOf('jjterm:manart/Test/1/1#') > 0, sub);
+});
+
+testAsync('精華區 on the BBS: an article read from its folder; a title that is no longer there says so', async function() {
+  var f = fakePtt(manScript());
+  await f.ptt.login('tester', 'right');
+  var a = await f.ptt.manArticle('Test', [2], '新手必看');
+  assert.ok(a.html.indexOf('新手必看') > 0);
+  f = fakePtt(manScript());
+  await f.ptt.login('tester', 'right');
+  await assert.rejects(f.ptt.manArticle('Test', [2], '別篇文章'), /精華區的內容變了/);
+});
+
 testAsync('寄信: (S)end, the ID, the title (typed as Big5), the text, Ctrl-X, save, no copy kept (自存底稿 n), any key', async function() {
   var s = mailScript();
   s[9] = ['收信人：', { 'friend\r': 10 }];                                  // 9

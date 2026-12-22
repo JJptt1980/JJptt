@@ -550,6 +550,14 @@ PttReader.prototype.termDoc = function(url, webErr, opts) {
   } else if ((m = /^jjterm:list\/([^\/]+)\/(\d+)$/.exec(plain)) ||
       (m = /^https?:\/\/www\.ptt\.cc\/bbs\/([\w\-]+)\/index\.html$/.exec(plain))) {
     job = function() { return ptt.boardPage(decodeURIComponent(m[1]), m[2] ? +m[2] : 0); };
+  } else if (JJPtt.manPath(url)) {  // 精華區 read on the BBS
+    var mp = JJPtt.manPath(url);
+    if (mp.article && !mp.path.length) return cant(down);
+    job = mp.article ? function() { return ptt.manArticle(mp.board, mp.path, mp.title); } :
+      function() { return ptt.manPage(mp.board, mp.path); };
+  } else if ((m = /^https?:\/\/www\.ptt\.cc\/man\/([\w\-]+)\/index\.html$/.exec(plain))) {
+    // a board's 精華區 (its top only: the web site's folders have no numbers)
+    job = function() { return ptt.manPage(m[1], []); };
   } else if ((m = /^jjterm:mail\/(\d+)$/.exec(plain))) {  // 信箱: the BBS only
     job = function() { return ptt.mailPage(+m[1]); };
   } else if ((m = /^jjterm:mailart\/(\d+)$/.exec(plain))) {
