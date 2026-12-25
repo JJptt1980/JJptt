@@ -1332,9 +1332,11 @@ JJPtt.rowHtml = function(buf, row) {
   if (!line) return undefined;  // no colours known: the plain text is used
   var cols = Math.min(buf.cols || line.length, line.length);
   var segs = [], cur = null;
+  // not ch.isLeadByte, which may still be the last screen's (TermBuf.leadCols)
+  var lead = buf.leadCols ? buf.leadCols(line) : line.map(function(x) { return x.isLeadByte; });
   for (var c = 0; c < cols; ++c) {
     var ch = line[c];
-    var w = ch.isLeadByte && c + 1 < cols ? 2 : 1;
+    var w = lead[c] && c + 1 < cols ? 2 : 1;
     var text = w === 2 ? buf.getRowText(row, c, c + 2) : (ch.ch || ' ');
     var fg = ch.invert ? ch.bg : ch.fg, bg = ch.invert ? ch.fg : ch.bg;
     var key = (fg === 7 && bg === 0 && !ch.bright) ? '' : 'f' + fg + (ch.bright ? ' hl' : '') + ' b' + bg;

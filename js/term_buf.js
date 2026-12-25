@@ -1045,6 +1045,18 @@ TermBuf.prototype = {
     return result;
   },
 
+  // Which columns of a line hold the first byte of a double-byte character,
+  // from the bytes there now. The cells' own isLeadByte is only brought up to
+  // date in updateCharAttr, up to 30 ms after data comes (notify): a row read
+  // before that by the last screen's marks came out as Latin letters.
+  leadCols: function(line) {
+    var lead = [];
+    for (var col = 0; col + 1 < line.length; ++col) {
+      if (this.isFullWidth(line[col].ch)) lead[col++] = true;
+    }
+    return lead;
+  },
+
   getRowText: function(row, colStart, colEnd, lines) {
 
     var text = '';
@@ -1053,21 +1065,22 @@ TermBuf.prototype = {
     } else {
       text = this.lines[row];
     }
+    var lead = this.leadCols(text);
     // always start from leadByte, and end at second-byte of DBCS.
     // Note: this might change colStart and colEnd. But currently we don't return these changes.
     if ( colStart > 0 ){
-      if ( !text[colStart].isLeadByte && text[colStart-1].isLeadByte ) colStart--;
+      if ( !lead[colStart] && lead[colStart-1] ) colStart--;
     } else colStart = 0;
 
     if ( colEnd < this.cols ){
-      if ( text[colEnd].isLeadByte ) colEnd++;
+      if ( lead[colEnd] ) colEnd++;
     } else colEnd = this.cols;
 
     text = text.slice(colStart, colEnd);
     var charset = this.view.charset;
     return text.map( function(c, col, line) {
-      if (!c.isLeadByte) {
-        if (col >= 1 && line[col-1].isLeadByte) { // second byte of DBCS char
+      if (!lead[colStart+col]) {
+        if (col >= 1 && lead[colStart+col-1]) { // second byte of DBCS char
           var prevC = line[col-1];
           var b5 = prevC.ch + c.ch;
           if ((this.view && this.view.charset == 'UTF-8') || b5.length == 1)
