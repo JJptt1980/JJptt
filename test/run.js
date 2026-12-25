@@ -3980,6 +3980,84 @@ testAsync('www.ptt.cc down (HTTP 500) in the app: read on the BBS; 404 and the e
   }
 });
 
+// ---- Big5 rows read right after data comes (js/term_buf.js) ------------------------
+
+// A real TermBuf + AnsiParser + telnet, as the hidden BBS connection has
+// (JJPtt.headlessApp). The screen buffer's timers never fire by themselves:
+// app.buf.notify() is the moment 30 ms after the data.
+function big5App() {
+  var ctx = { console: console, setTimeout: function() { return 1; }, clearTimeout: function() {},
+              document: { getElementById: function() { return null; }, getElementsByTagName: function() { return []; } }, lib: {} };
+  vm.createContext(ctx);
+  ['string_util', 'b2u_table', 'u2b_table', 'symbol_table', 'term_buf', 'ansi_parser', 'telnet'].forEach(function(f) {
+    vm.runInContext(fs.readFileSync(path.join(root, 'js/' + f + '.js'), 'utf8'), ctx, { filename: 'js/' + f + '.js' });
+  });
+  var app = { idleTime: 0, lastDataAt: 0 };
+  app.buf = vm.runInContext('new TermBuf(80, 24)', ctx);
+  app.conn = new (vm.runInContext('TelnetConnection', ctx))(app);
+  app.conn.isConnected = true;
+  app.conn.send = function() {};
+  app.buf.setView({ charset: 'big5', conn: app.conn, bbscore: { navigateTo: { board: null } }, update: function() {}, updateCursorPos: function() {} });
+  app.parser = new (vm.runInContext('lib.AnsiParser', ctx))(app.buf);
+  app.onData = function(d) { app.lastDataAt = Date.now(); app.parser.feed(d); };
+  app.big5 = vm.runInContext('(function(s) { return s.u2b(); })', ctx);
+  return app;
+}
+// a page of an article as PTT draws it: each row in place, then the status line
+function big5Page(app, rows, from, percent) {
+  var out = '';
+  rows.forEach(function(r, i) { out += '\x1b[' + (i + 1) + ';1H' + r + '\x1b[K'; });
+  return app.big5(out + '\x1b[24;1H\x1b[34;46m  瀏覽 第 ' + (percent < 100 ? 1 : 2) + '/2 頁 (' + (' ' + percent).slice(-3) + '%) \x1b[30;47m 目前顯示: 第 0' +
+    from + '~0' + (from + rows.length - 1) + ' 行  (y)回應(X)推文(←)離開 \x1b[m\x1b[K');
+}
+var BIG5_A = ['作者  tester (暱稱) 看板  Test', '推 a: 今天天氣真好 12/01 10:00', '→ bb: 功能許蓋都看得到 12/01 10:01'];
+var BIG5_B = ['x這行的字全部往右錯開一格 許功蓋', '推 abcd: 中文字abc混在一起 12/01 10:02', '\x1b[1;31m→ \x1b[33mccc\x1b[m\x1b[33m: 亂碼不應該出現\x1b[m 12/01 10:03'];
+var plain = function(s) { return s.replace(/\x1b\[[\d;]*m/g, ''); };
+
+test('Big5: rows read before the buffer has paired its bytes (30 ms) are characters, not Latin letters', function() {
+  var app = big5App(), buf = app.buf;
+  var row = function(r) { return buf.getRowText(r, 0, 80).replace(/\s+$/, ''); };
+  app.conn.onDataAvailable(big5Page(app, BIG5_A, 1, 50));
+  BIG5_A.forEach(function(t, r) { assert.strictEqual(row(r), t, 'a fresh screen, row ' + r); });
+  buf.notify();
+  // the next page: the marks of which byte begins a character are the last page's
+  app.conn.onDataAvailable(big5Page(app, BIG5_B, 4, 100));
+  var early = BIG5_B.map(function(t, r) { return [row(r), JJPtt.rowHtml(buf, r)]; });
+  BIG5_B.forEach(function(t, r) { assert.strictEqual(early[r][0], plain(t), 'the next screen, row ' + r); });
+  buf.notify();
+  assert.deepStrictEqual(early, BIG5_B.map(function(t, r) { return [row(r), JJPtt.rowHtml(buf, r)]; }), 'the same as after the pairing, colours too');
+});
+
+test('Big5: PTT\'s data cut anywhere, in the middle of a character too, gives the same screen', function() {
+  var app = big5App(), buf = app.buf;
+  var a = big5Page(app, BIG5_A, 1, 50), b = big5Page(app, BIG5_B, 4, 100);
+  var screen = function() { var o = []; for (var r = 0; r < 24; ++r) o.push(buf.getRowText(r, 0, 80)); return o.join('\n'); };
+  app.conn.onDataAvailable(b); buf.notify();
+  var want = screen();
+  for (var i = 1; i < b.length; ++i) {
+    app.conn.onDataAvailable(a); buf.notify();
+    app.conn.onDataAvailable(b.slice(0, i));
+    if (i % 2) buf.notify();  // the pairing done on half a character, or not
+    app.conn.onDataAvailable(b.slice(i));
+    assert.strictEqual(screen(), want, 'cut at ' + i + ', at once');
+    buf.notify();
+    assert.strictEqual(screen(), want, 'cut at ' + i);
+  }
+});
+
+testAsync('Big5: an article read page by page on the BBS -- a page read as soon as its status line is in has no garbled row', async function() {
+  var app = big5App(), p = Object.create(JJPtt.prototype);
+  p.app = app;
+  app.conn.send = function(k) {
+    if (k === '\x1b[6~') setTimeout(function() { app.conn.onDataAvailable(big5Page(app, BIG5_B, 4, 100)); }, 5);
+  };
+  app.conn.onDataAvailable(big5Page(app, BIG5_A, 1, 50));
+  app.buf.notify();
+  var lines = await p.readPages();
+  assert.deepStrictEqual(lines.slice(), BIG5_A.concat(BIG5_B.map(plain)));
+  assert.ok(/中文字abc混在一起/.test(lines.html[4]), lines.html[4]);
+});
+
 // ---- SSH: BigInteger.modPow with BigInt (js/fast_modpow.js) -------------------
 
 (function() {
@@ -4017,9 +4095,16 @@ testAsync('www.ptt.cc down (HTTP 500) in the app: read on the BBS; 404 and the e
 
   test('ssh: modPow of a 4096-bit group exchange is fast', function() {
     var p = rnd(512).setBit(4095).setBit(0), x = rnd(512);
-    var t = Date.now();
-    big('2').modPow(x, p);
-    assert.ok(Date.now() - t < 400, (Date.now() - t) + ' ms');
+    // against jsbn here and now, in CPU time: a limit in ms (400) failed
+    // now and then on a busy computer
+    var cost = function(pow) {
+      var c = process.cpuUsage();
+      pow.call(big('2'), x, p);
+      return process.cpuUsage(c).user / 1000;
+    };
+    var fast = Math.min(cost(BI.prototype.modPow), cost(BI.prototype.modPow), cost(BI.prototype.modPow));
+    var slow = cost(jsbn);
+    assert.ok(fast * 2 < slow, 'BigInt ' + fast + ' ms, jsbn ' + slow + ' ms');
   });
 
   test('ssh: fast_modpow installs once, and not without BigInt', function() {
